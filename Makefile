@@ -11,8 +11,10 @@ app:
 	  icon="$${tmp}/AppIcon.icon"; \
 	  mkdir -p "$${icon}/Assets"; \
 	  cp assets/icon.json "$${icon}/"; \
-	  sips -z 1024 1024 assets/transparent.png --out "$${icon}/Assets/seal.png" >/dev/null; \
-	  sips -z 1024 1024 -s format png assets/dark-icon.jpeg --out "$${icon}/Assets/dark.png" >/dev/null; \
+	  for appearance in light dark; do \
+	    sips -z 1024 1024 -s format png "assets/$${appearance}-icon.jpeg" \
+	      --out "$${icon}/Assets/$${appearance}.png" >/dev/null; \
+	  done; \
 	  xcrun actool "$${icon}" --compile "$(CURDIR)/$(contents)/Resources" --app-icon AppIcon \
 	    --platform macosx --target-device mac --output-format human-readable-text \
 	    --minimum-deployment-target "$$(plutil -extract LSMinimumSystemVersion raw Info.plist)" \

@@ -4,8 +4,8 @@
     {
       "layers": [
         {
-          "name": "Wax seal",
-          "image-name": "seal.png",
+          "name": "Pen nib (light)",
+          "image-name": "light.png",
           "glass": false,
           "hidden-specializations": [
             { "value": false },
@@ -13,7 +13,7 @@
           ]
         },
         {
-          "name": "Wax seal on charcoal",
+          "name": "Pen nib (dark)",
           "image-name": "dark.png",
           "glass": false,
           "hidden-specializations": [
