@@ -1,0 +1,90 @@
+<svg viewBox="0 0 1000 344" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#ed8265"/><stop offset=".55" stop-color="#ffbf81"/><stop offset="1" stop-color="#fbe2a8"/>
+    </linearGradient>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".53" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <path id="fir" d="m0 0-7 24 4-2-11 22 6-3-12 23 9-4-16 26 13-4-18 24 16-4-20 26 32-5v22h8v-22l30 5-19-25 17 3-17-24 11 3-15-26 9 4-13-23 8 4-12-23 4 2Z"/>
+    <g id="trees">
+      <use href="#fir" transform="translate(0 28) scale(.58 .8)"/>
+      <use href="#fir" transform="translate(23 47) scale(.56 .7)"/>
+      <use href="#fir" transform="translate(44 16) scale(.7 .95)"/>
+      <use href="#fir" transform="translate(72 31) scale(.52 .8)"/>
+      <use href="#fir" transform="translate(97 5) scale(.72 1.1)"/>
+    </g>
+    <pattern id="windows" width="28" height="34" patternUnits="userSpaceOnUse">
+      <rect width="28" height="34" fill="#934438"/>
+      <path d="M5 0v34" stroke="#c16443" stroke-width="3"/>
+      <path d="M11 7h12v21H11z" fill="#392e37"/>
+      <path d="M12 12h9v13h-9z" fill="#ffb863"/>
+      <path d="M16 11v16M12 16h10" stroke="#824637" stroke-width="2"/>
+      <path d="M10 28h14" stroke="#e78d54" stroke-width="2"/>
+    </pattern>
+    <g id="wing">
+      <path fill="#45303b" d="M0 215h225l28 28H-23Z"/>
+      <path fill="#62333a" d="M-15 242h261v80H-15Z"/>
+      <path fill="url(#windows)" d="M-10 243h250v69H-10Z"/>
+      <path d="M-21 242h269M-15 276h258" stroke="#5b3031" stroke-width="6"/>
+      <path d="M-22 239h270" stroke="#f39150" stroke-width="3"/>
+      <path d="M42 249h12v16H42zm86 34h12v17h-12zm-56 0h12v17H72zm112-34h12v16h-12z" fill="#48303a"/>
+      <path fill="#61313a" d="M24 219v-22h16v22m121 0v-22h16v22Z"/>
+    </g>
+    <g id="bird"><path d="M0 0Q9 0 13 8 14 2 25-3" stroke="#382f36" stroke-width="3" fill="none" stroke-linecap="round"/></g>
+  </defs>
+  <rect width="1000" height="344" fill="url(#sky)"/>
+  <circle cx="299" cy="153" r="98" fill="#fff1b2"/>
+  <path fill="#fff2bc" opacity=".68" d="M56 78h213l-83-5-24-7-36-2-15 5Zm220 36h240l-68-6-16-7-26-3-23 6-41 1-17 5Zm474-49h243l-35-5-54-3-36-8-44 8-27 1ZM164 145h183l-69-4-22-5-35 4Z"/>
+  <path fill="#da7455" d="M0 145 91 94l32 22 25-6 75 56 52 9 90-36 39 11 79-39 26 10 17-10 44 14 51-37 99 42 23-18 22 4 29-30 66 21 44-22 96 23v236H0Z"/>
+  <path fill="#b65549" d="m0 133 72-17 53 20 33 1 91 39 60 11 86-21 36 4 86-29 40 2 45-12 73 8 113-20 73 24 139-56v257H0Z"/>
+  <path fill="#86414a" d="m0 163 105-10 78 24 94 21 72-5 127-27 68 20 66-15 78 5 129-34 41 10 142-26v218H0Z"/>
+  <path fill="#593847" d="m0 164 95-1 93 29 132 30 85-14 189-15 130-20 83 10 193-40v201H0Z"/>
+  <g fill="#593847">
+    <use href="#trees" transform="translate(92 145) scale(.67 .45)"/><use href="#trees" transform="translate(155 158) scale(.8 .5)"/>
+    <use href="#trees" transform="translate(235 185) scale(.8 .49)"/><use href="#trees" transform="translate(328 174) scale(.72 .58)"/>
+    <use href="#trees" transform="translate(400 157) scale(.75 .59)"/><use href="#trees" transform="translate(465 144) scale(.9 .7)"/>
+    <use href="#trees" transform="translate(774 124) scale(.9 .76)"/><use href="#trees" transform="translate(847 113) scale(1 .85)"/>
+  </g>
+  <use href="#bird" transform="translate(399 53) rotate(-12) scale(.72)"/>
+  <use href="#bird" transform="translate(438 61) rotate(10) scale(.9)"/>
+  <use href="#bird" transform="translate(462 41) rotate(-12) scale(.56)"/>
+  <use href="#wing" x="352"/><use href="#wing" x="675"/>
+  <path fill="#60323b" d="M576 311V172h25V99h69v73h22v139Z"/>
+  <path fill="#b2513e" d="M594 217V117h72v100Z"/>
+  <path fill="#ed9154" d="M597 196v-82h6v82zm54 0v-82h5v82z"/>
+  <path fill="#37313c" d="m579 116 15-18 16-6q11-21 22-62 8 39 22 62l14 6 15 18Z"/>
+  <path fill="#793842" d="m589 112 22-17 21-65-9 73Zm43-82 19 65-9-2Z"/>
+  <path d="M632 41V15m0 4 25 5-25 5" stroke="#3e2c35" stroke-width="3" fill="#3e2c35"/>
+  <path d="M584 116h94m-91 57h88m-95 9h104" stroke="#f59e5f" stroke-width="5"/>
+  <circle cx="629" cy="145" r="21" fill="#ffdb89" stroke="#673234" stroke-width="5"/>
+  <path d="M642 137l-13 8-1 11" stroke="#50303b" stroke-width="3.5" fill="none"/>
+  <path fill="#723338" d="M550 310v-79l80-42 80 42v79Z"/>
+  <path fill="#3a303a" d="M542 231h174l-86-47Z"/>
+  <path fill="#d76c42" d="m549 232 81-42 79 42Z"/>
+  <path fill="#994437" d="m574 226 56-28 54 28Z"/>
+  <circle cx="630" cy="214" r="6" fill="#f3aa5d"/>
+  <path fill="#3f2b36" d="M569 243h123v61H569Z"/>
+  <path fill="#ffbe6d" d="M612 302v-34a18 18 0 0 1 36 0v34Z"/>
+  <path d="M630 250v56m-19-34h38" stroke="#723338" stroke-width="4"/>
+  <path d="M567 240v65m30-65v65m65-65v65m30-65v65" stroke="#db7546" stroke-width="14"/>
+  <path d="M562 240v65m30-65v65m65-65v65m30-65v65" stroke="#ffb864" stroke-width="4"/>
+  <path d="M542 233h175m-168 7h161m-153 64h145m-152 7h158m-165 7h172" stroke="#e8874e" stroke-width="5"/>
+  <g fill="#332e3a">
+    <use href="#trees" transform="translate(183 174) scale(1.24 1.36)"/>
+    <use href="#trees" transform="translate(720 189) scale(.87 1.16)"/>
+    <use href="#trees" transform="translate(843 111) scale(1.17 1.67)"/>
+    <use href="#fir" transform="translate(503 200) scale(.85 1.08)"/>
+    <path d="M0 234q117-21 259 33t315 41l57 11 68-17 301-32v74H0Z"/>
+  </g>
+  <g fill="#1e232e">
+    <use href="#trees" transform="translate(-9 32) scale(1.72 2.25)"/>
+    <use href="#fir" transform="translate(16 -16) scale(2.25 2.75)"/>
+    <use href="#fir" transform="translate(238 160) scale(1.2 1.65)"/>
+    <use href="#fir" transform="translate(950 55) scale(1.84 2.56)"/>
+    <use href="#fir" transform="translate(1003 10) scale(2.3 2.8)"/>
+    <path d="M0 250q136-4 294 47t359 32q127-9 347-59v74H0Z"/>
+  </g>
+  <rect width="1000" height="344" filter="url(#grain)" opacity=".26" style="mix-blend-mode:overlay"/>
+</svg>

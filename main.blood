@@ -1,0 +1,170 @@
+namespace bloodletter
+
+// AppKit owns the views. Only the main thread touches this service. Strings
+// returned by panels and controls are copied before the next native call.
+extern service Mac {
+    fn start(page: [u8]) = "bl_start"
+    fn next() = "bl_next"
+    fn size() -> u64 = "bl_size"
+    fn copy(mut dst: [u8]) = "bl_copy"
+    fn canonical(path: [u8]) = "bl_canonical"
+    fn choose(save: bool, name: [u8]) = "bl_choose"
+    fn alert(message: [u8], primary: [u8], discard: bool) -> i32 = "bl_alert"
+    fn source() = "bl_source"
+    fn replace(text: [u8]) = "bl_replace"
+    fn present(name: [u8], path: [u8], dirty: bool, mode: u32, zoom: u32) = "bl_present"
+    fn begin() = "bl_begin"
+    fn mark(start: u64, length: u64, color: u32, bold: bool) = "bl_mark"
+    fn heading(title: [u8], level: u64, start: u64) = "bl_heading"
+    fn finish(stats: [u8], html: [u8]) = "bl_finish"
+    fn stop() = "bl_stop"
+}
+
+fn response() -> str needs { Mac } {
+    let data = std.bytes.Bytes.zeroed(Mac.size())
+    Mac.copy(mut data.slice_mut(0, data.len()))
+    std.bytes.Bytes.into_str(move data) ?? ""
+}
+
+struct Document {
+    path: str = ""
+    saved: str = ""
+    text: str = ""
+}
+
+fn Document.name(d: Document) -> str {
+    std.path.file_name(d.path) ?? "Untitled.md"
+}
+
+fn Document.dirty(d: Document) -> bool { d.saved != d.text }
+
+fn Document.open(path: str) -> Option<Document> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? { return .None }
+    if text.contains("\0") { return .None }
+    .Some(Document { path: path.clone(), saved: text.clone(), text: move text })
+}
+
+fn Document.changed_on_disk(d: Document) -> bool needs { std.sys.Fs } {
+    if d.path.is_empty() { return false }
+    let current = std.sys.Fs.read_text(d.path) ?? { return true }
+    current != d.saved
+}
+
+fn Document.write(mut d: Document, path: str) -> bool needs { std.os.Libc } {
+    std.os.save_atomic(path, d.text) catch { std.os.Errno { .. } => { return false } }
+    d.path = path.clone()
+    d.saved = d.text.clone()
+    true
+}
+
+fn Document.save(mut d: Document, save_as: bool) -> bool needs { Mac, std.sys.Fs, std.os.Libc } {
+    let dest = d.path.clone()
+    if save_as || dest.is_empty() {
+        Mac.choose(true, d.name())
+        dest = response()
+        if dest.is_empty() { return false }
+    } else if d.changed_on_disk() {
+        if Mac.alert("The file changed or disappeared on disk. Replace it with your edits?", "Replace", false) != 1 {
+            return false
+        }
+    }
+    if d.write(dest) { return true }
+    let _ = Mac.alert("Couldn’t save $dest. Your edits are still open. Try Save As.", "OK", false)
+    false
+}
+
+fn Document.may_close(mut d: Document) -> bool needs { Mac, std.sys.Fs, std.os.Libc } {
+    if !d.dirty() { return true }
+    match Mac.alert("Save changes to “${d.name()}”?", "Save", true) {
+        1 => d.save(false)
+        2 => true
+        _ => false
+    }
+}
+
+fn refresh(d: Document) needs { Mac } {
+    let page = analyze(d.text)
+    Mac.begin()
+    for m in page.marks { Mac.mark(m.start, m.length, m.rgb, m.bold) }
+    for h in page.headings { Mac.heading(h.label, h.level, h.offset) }
+    Mac.finish(statistics(page.words), render(d.text))
+}
+
+fn load_document(path: str) -> Option<Document> needs { Mac, std.sys.Fs } {
+    Mac.canonical(path)
+    let d = Document.open(response())
+    if d is .None {
+        let _ = Mac.alert("Couldn’t open $path as UTF-8 text.", "OK", false)
+    }
+    move d
+}
+
+fn run(args: Vec<str>) -> u8 needs { Mac, std.sys.Fs, std.os.Libc } {
+    Mac.start(reader_page())
+    defer Mac.stop()
+    let doc = Document {}
+    if !args.is_empty() && !args[0].starts_with("-psn_") {
+        let .Some(d) = load_document(args[0]) else { return 1 }
+        doc = move d
+    }
+    let mode: u32 = 1
+    let zoom: u32 = 100
+    Mac.replace(doc.text)
+    let redraw = true
+    while true {
+        Mac.present(doc.name(), doc.path, doc.dirty(), mode, zoom)
+        if redraw {
+            refresh(doc)
+            redraw = false
+        }
+        Mac.next()
+        let action = response()
+        match action {
+            "edit" => mode = 0
+            "split" => mode = 1
+            "read" => mode = 2
+            "larger" => zoom = std.num.min(160, zoom + 10)
+            "smaller" => zoom = std.num.max(80, zoom - 10)
+            "reset" => zoom = 100
+            "change" => {
+                Mac.source()
+                doc.text = response()
+                redraw = true
+            }
+            "save" | "saveAs" => {
+                if doc.save(action == "saveAs") { redraw = true }
+            }
+            "quit" => {
+                if doc.may_close() { return 0 }
+            }
+            "new" => {
+                if !doc.may_close() { continue }
+                doc = Document {}
+                Mac.replace(doc.text)
+                if mode == 2 { mode = 1 }
+                redraw = true
+            }
+            _ if action == "open" || action.starts_with("/") => {
+                // Finder supplies an absolute path. The menu asks for one.
+                let path = action.clone()
+                if action == "open" {
+                    Mac.choose(false, "")
+                    path = response()
+                }
+                if path.is_empty() || !doc.may_close() { continue }
+                let .Some(d) = load_document(path) else { continue }
+                doc = move d
+                Mac.replace(doc.text)
+                redraw = true
+            }
+            _ => ()
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, Mac } {
+        run(std.os.args())
+    }
+}

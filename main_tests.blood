@@ -1,0 +1,23 @@
+namespace bloodletter
+
+test "save round trips UTF-8 and detects an external rewrite" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("Abed.md")?
+        let d = Document { text: "# 🎥\r\n\r\nTroy Barnes\r\n" }
+        assert d.dirty()
+        assert d.write(path)
+        assert !d.dirty()
+        assert !d.changed_on_disk()
+        let copy = Document.open(path)
+        assert copy is .Some(opened) && opened.text == d.text
+        std.sys.write_text(path, "Greendale")?
+        assert d.changed_on_disk()
+        d.text = "Other edit"
+        assert !d.write(dir.join("missing/Abed.md")?)
+        assert d.dirty()
+        assert d.path == path
+        assert std.sys.Fs.read_text(path)? == "Greendale"
+    }
+}

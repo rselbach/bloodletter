@@ -1,0 +1,30 @@
+{
+  "fill": { "solid": "extended-srgb:0.98824,0.97647,0.94510,1.00000" },
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "Wax seal",
+          "image-name": "seal.png",
+          "glass": false,
+          "hidden-specializations": [
+            { "value": false },
+            { "appearance": "dark", "value": true }
+          ]
+        },
+        {
+          "name": "Wax seal on charcoal",
+          "image-name": "dark.png",
+          "glass": false,
+          "hidden-specializations": [
+            { "value": true },
+            { "appearance": "dark", "value": false }
+          ]
+        }
+      ],
+      "specular": false,
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

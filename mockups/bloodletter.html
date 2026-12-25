@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodletter — Markdown study</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0}
+main {
+  --coal:#202125; --bar:#292a2e; --quiet:#b4b4bb; --chalk:#e2e1df;
+  --red:#fa8070; --paper:#fcf9f1; --ink:#312c29; --rust:#a13b2e;
+  --book:"Charter","Sitka Text","Georgia","DejaVu Serif",serif;
+  --type:"JetBrainsMonoNL Nerd Font","Menlo","DejaVu Sans Mono",monospace;
+  --zoom:1;
+  max-width:1440px; margin:auto; container:window / inline-size;
+  font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.window {
+  position:relative; display:grid; grid-template-rows:auto 1fr auto;
+  height:clamp(644px,74cqw,864px); overflow:hidden; isolation:isolate;
+  background:var(--bar); color:var(--chalk); border-radius:13px;
+  box-shadow:0 0 0 1px #10101840,0 2px 6px #0002;
+}
+header, footer, .document, .tools, .modes, button, .lights {display:flex; align-items:center}
+header,footer {justify-content:space-between; user-select:none; position:relative}
+header {height:54px; padding:0 16px 0 18px; box-shadow:inset 0 -1px #0004,inset 0 1px #ffffff12}
+.lights {gap:8px; margin-right:22px}
+.lights i {width:12px; height:12px; background:#ff6059; border-radius:50%; box-shadow:inset 0 0 0 .6px #16161636}
+.lights i:nth-child(2) {background:#ffbd44}
+.lights i:nth-child(3) {background:#29ca4a}
+.document {color:#f1f0ee; font-weight:550; gap:7px; white-space:nowrap; letter-spacing:-.1px}
+.logo {width:19px; height:22px; color:var(--red)}
+button {justify-content:center; gap:6px; color:inherit; font:inherit; border:0; background:transparent;
+  border-radius:6px; padding:0 9px; cursor:pointer; transition:background .14s,color .14s}
+button:hover,button[aria-expanded=true] {background:#ffffff13; color:white}
+button:focus-visible,article:focus-visible {outline:2px solid var(--red); outline-offset:-2px}
+button svg,footer svg {width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round}
+.modes {position:absolute; left:50%; transform:translateX(-50%); gap:2px; background:#1c1d20; border-radius:9px;
+  padding:3px; color:var(--quiet); font-size:12.5px; font-weight:500; box-shadow:0 1px #ffffff10,inset 0 1px 2px #0002}
+.modes button {height:27px; min-width:76px}
+.modes [aria-pressed=true] {color:white; background:#47484e; box-shadow:inset 0 1px #ffffff12,0 1px 3px #0004}
+.modes [aria-pressed=true] svg {color:#ffa192}
+.tools {gap:6px; color:#d1d1d4}
+.tools button {width:32px; height:32px; padding:0}
+.tools svg {width:20px; height:20px}
+#type {font:19px/1 var(--book); letter-spacing:-1px}
+.popup {position:absolute; right:12px; top:48px; z-index:4; padding:6px; background:#303136; color:white;
+  border-radius:10px; border:1px solid #ffffff21; box-shadow:0 8px 24px #0003,0 2px 6px #0002}
+.popup button {padding:6px 10px; text-align:left; justify-content:flex-start}
+#outline {width:min(248px,94%); max-height:50%; overflow:auto}
+#outline button {width:100%; overflow-wrap:anywhere}
+#outline span {display:block; padding:7px 10px; color:var(--quiet); font-size:12px}
+#scale {display:flex; align-items:center; gap:4px}
+#scale button {justify-content:center; min-width:32px}
+#scale button:disabled {opacity:.4; cursor:default}
+.panes {display:flex; min-height:0}
+.panes>section {flex:1; min-width:0; container-type:inline-size; position:relative}
+[data-view=edit] .reader,[data-view=read] .editor,[hidden] {display:none!important}
+.editor {background:var(--coal); color-scheme:dark}
+#source,#mirror {
+  --gutter:clamp(38px,10cqw,64px);
+  position:absolute; inset:0; margin:auto; width:100%; height:100%; max-width:880px;
+  font:calc(clamp(12px,2.68cqw,15px) * var(--zoom))/1.72 var(--type);
+  font-variant-ligatures:none; font-kerning:none; text-align:left; letter-spacing:normal;
+  white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4;
+  padding:clamp(22px,6cqw,44px) clamp(14px,5cqw,36px) 56px var(--gutter);
+  overflow:auto; scrollbar-width:none; border:0; outline:none;
+}
+#source {background:transparent; color:transparent; caret-color:var(--red); resize:none; display:block}
+#source::selection {background:#94baf04f; color:transparent}
+#mirror {pointer-events:none; counter-reset:line; overflow:hidden; color:var(--chalk)}
+.row {position:relative; min-height:1lh; counter-increment:line}
+.row:before {content:counter(line); position:absolute; top:0; right:calc(100% + var(--gutter) * .36);
+  color:#92929a; font-size:.85em; line-height:2.024; white-space:nowrap}
+.row.current {background:#ffffff0a; box-shadow:0 0 0 100cqw #ffffff0a; clip-path:inset(0 -100cqw)}
+.row.current:before {color:var(--red)}
+.row.initial:after {content:""; position:absolute; width:1.5px; height:1.25em; background:var(--red); margin-top:.235em}
+.row b {font-weight:700; color:#f4f1e9}
+.row .head {color:#ff9b86}
+.row em {color:#d3b8e4}
+.row .mark {color:var(--red)}
+.row .path {color:#89cabc}
+.row .quote {color:#c8c6b6; font-style:italic}
+.reader {background:var(--paper); color:var(--ink); color-scheme:light}
+article {
+  height:100%; overflow:auto; scrollbar-width:thin; scrollbar-color:#8c77623d transparent;
+  font:calc(clamp(15px,3.3cqw,20px) * var(--zoom))/1.52 var(--book);
+  text-wrap:pretty; overflow-wrap:anywhere;
+}
+.copy {max-width:36em; margin:auto; padding:clamp(21px,6.5cqw,54px) 0 3em; width:84%}
+.copy>* {margin:0 0 .94em; padding:0; font-family:inherit; color:inherit; line-height:inherit}
+.copy h1,.copy h2,.copy h3 {font-weight:700; text-wrap:balance; line-height:1.12; letter-spacing:-.038em; color:#251f1b}
+.copy h1 {font-size:clamp(1.55em,7.65cqw,2.55em); margin-bottom:.24em}
+.copy h2 {font-size:1.39em; margin:1.1em 0 .38em; letter-spacing:-.026em}
+.copy h3 {font-size:1.15em; margin:1em 0 .38em}
+.copy h1+p:has(>em:only-child) {color:#7b6b60; font-size:.91em; margin-bottom:1.26em}
+.copy figure {margin-bottom:1.12em}
+.copy figure svg {display:block; width:100%; height:auto; border-radius:4px}
+.copy blockquote {margin:1.06em 0; padding:.04em 0 .04em .9em; border-left:3px solid #cd5845; font-style:italic; color:#794331}
+.copy ul {list-style:none}
+.copy li {display:flex; align-items:baseline; gap:.58em; margin:.22em 0}
+.copy li:before {content:""; display:block; width:.78em; height:.78em; border:1.3px solid #a69787; border-radius:3px; flex:none}
+.copy li.done:before {background:#aa4937; content:"✓"; color:white; font:bold .78em/1 sans-serif; text-align:center; width:1.02em; height:1.02em; border-color:#aa4937}
+.copy li.done span {text-decoration:line-through; color:#796f66}
+.copy code {font:.82em var(--type); background:#efe7d9; color:var(--rust); padding:.12em .22em; border-radius:3px}
+footer {height:31px; padding:0 18px; font-size:11.5px; color:#bcbcC3; box-shadow:inset 0 1px #ffffff09}
+footer span {display:flex; align-items:center; gap:7px}
+footer svg {width:19px; height:18px; stroke-width:1.4}
+footer i {display:block; width:3px; height:3px; background:#898991; border-radius:50%; margin:0 4px}
+#position {font-variant-numeric:tabular-nums}
+[data-view=read] #position {display:none}
+@container window (max-width:810px) {
+  header {height:48px; padding:0 12px 0 14px}
+  .modes button {min-width:64px; padding:0 7px; font-size:12px}
+  .lights {gap:6px; margin-right:14px}
+  .lights i {height:10px; width:10px}
+  .tools {gap:1px}
+  .document {font-size:12px; gap:5px}
+  .popup {top:43px}
+  footer {padding:0 14px; height:29px; font-size:11px}
+}
+@container window (max-width:640px) {
+  .lights {display:none}
+  .modes button {min-width:32px}
+  .modes svg {display:none}
+  .modes {position:static; transform:none}
+  #position {display:none}
+  [data-view=split] .panes {flex-direction:column}
+  [data-view=split] .panes>section {min-height:0}
+}
+@container window (max-width:410px) {
+  .document .filename {display:none}
+  .tools button {width:27px}
+  footer {font-size:10.5px; padding:0 10px}
+}
+@container (max-width:410px) {
+  .copy {width:87%}
+}
+@media (prefers-reduced-motion:reduce) {button {transition:none}}
+</style>
+</head>
+<body>
+<main aria-label="Bloodletter design mockup">
+<div class="window" data-view="split">
+  <header>
+    <div class="document">
+      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+      <svg class="logo" viewBox="0 0 24 28" fill="currentColor" aria-hidden="true">
+        <path d="M12 1C10 6 2 13 2 18a10 10 0 0 0 5 8.65l-1-5.1 5-11v6.3a2 2 0 1 0 2 0v-6.3l5 11-1 5.1A10 10 0 0 0 22 18c0-5-8-12-10-17Z"/>
+        <path d="M8.8 25h6.4l-.5 2.4H9.3Z"/>
+      </svg>
+      <span class="filename">After hours.md</span>
+    </div>
+    <div class="modes" role="group" aria-label="Document view">
+      <button data-mode="edit" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m4 16 13-13a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1zM14 6l4 4"/></svg>Edit</button>
+      <button data-mode="split" aria-pressed="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.4"/><path d="M12 4v16"/></svg>Split</button>
+      <button data-mode="read" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Read</button>
+    </div>
+    <div class="tools">
+      <button id="type" aria-label="Text size" title="Text size" aria-expanded="false" aria-controls="scale">Aa</button>
+      <button id="list" aria-label="Document outline" title="Document outline" aria-expanded="false" aria-controls="outline"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.8M3 12h.8M3 18h.8" stroke-width="2"/></svg></button>
+    </div>
+  </header>
+  <div class="popup" id="scale" hidden>
+    <button aria-label="Decrease text size">−</button><button title="Reset text size">100%</button><button aria-label="Increase text size">+</button>
+  </div>
+  <nav class="popup" id="outline" aria-label="Headings" hidden></nav>
+  <div class="panes">
+    <section class="editor" aria-label="Editor">
+      <div id="mirror" aria-hidden="true"></div>
+      <textarea id="source" aria-label="Markdown source" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"># Greendale after hours
+
+*By Troy Barnes · October 19*
+
+![Campus at dusk](greendale.svg)
+
+By six, the **study room** is empty. Abed and I take the long way home, past the library and down to the football field.
+
+## The west bleachers
+
+From the top row, we watch the lights come on across campus, one building at a time.
+
+> “Stay for the credits.” — Abed
+
+## Tomorrow’s shoot
+
+- [x] Check the sunset time
+- [ ] Borrow a tripod from AV
+- [ ] Record a minute of silence</textarea>
+    </section>
+    <section class="reader" aria-label="Reader">
+      <article tabindex="0" aria-label="Rendered Markdown"><div class="copy"></div></article>
+    </section>
+  </div>
+  <footer>
+    <span><svg viewBox="0 0 26 19" aria-hidden="true"><rect x="1" y="2" width="24" height="15" rx="2.3"/><path d="M5 13V6l3.5 4L12 6v7m6-7v7l-3-3m3 3 3-3" stroke-width="1.8"/></svg>Markdown</span>
+    <span id="position"></span>
+    <span id="length"></span>
+  </footer>
+</div>
+</main>
+<!-- Original spot illustration for the sample document. -->
+<template id="campus">
+<svg viewBox="0 0 1000 344" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#ed8265"/><stop offset=".55" stop-color="#ffbf81"/><stop offset="1" stop-color="#fbe2a8"/>
+    </linearGradient>
+    <filter id="grain" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".53" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <path id="fir" d="m0 0-7 24 4-2-11 22 6-3-12 23 9-4-16 26 13-4-18 24 16-4-20 26 32-5v22h8v-22l30 5-19-25 17 3-17-24 11 3-15-26 9 4-13-23 8 4-12-23 4 2Z"/>
+    <g id="trees">
+      <use href="#fir" transform="translate(0 28) scale(.58 .8)"/>
+      <use href="#fir" transform="translate(23 47) scale(.56 .7)"/>
+      <use href="#fir" transform="translate(44 16) scale(.7 .95)"/>
+      <use href="#fir" transform="translate(72 31) scale(.52 .8)"/>
+      <use href="#fir" transform="translate(97 5) scale(.72 1.1)"/>
+    </g>
+    <pattern id="windows" width="28" height="34" patternUnits="userSpaceOnUse">
+      <rect width="28" height="34" fill="#934438"/>
+      <path d="M5 0v34" stroke="#c16443" stroke-width="3"/>
+      <path d="M11 7h12v21H11z" fill="#392e37"/>
+      <path d="M12 12h9v13h-9z" fill="#ffb863"/>
+      <path d="M16 11v16M12 16h10" stroke="#824637" stroke-width="2"/>
+      <path d="M10 28h14" stroke="#e78d54" stroke-width="2"/>
+    </pattern>
+    <g id="wing">
+      <path fill="#45303b" d="M0 215h225l28 28H-23Z"/>
+      <path fill="#62333a" d="M-15 242h261v80H-15Z"/>
+      <path fill="url(#windows)" d="M-10 243h250v69H-10Z"/>
+      <path d="M-21 242h269M-15 276h258" stroke="#5b3031" stroke-width="6"/>
+      <path d="M-22 239h270" stroke="#f39150" stroke-width="3"/>
+      <path d="M42 249h12v16H42zm86 34h12v17h-12zm-56 0h12v17H72zm112-34h12v16h-12z" fill="#48303a"/>
+      <path fill="#61313a" d="M24 219v-22h16v22m121 0v-22h16v22Z"/>
+    </g>
+    <g id="bird"><path d="M0 0Q9 0 13 8 14 2 25-3" stroke="#382f36" stroke-width="3" fill="none" stroke-linecap="round"/></g>
+  </defs>
+  <rect width="1000" height="344" fill="url(#sky)"/>
+  <circle cx="299" cy="153" r="98" fill="#fff1b2"/>
+  <path fill="#fff2bc" opacity=".68" d="M56 78h213l-83-5-24-7-36-2-15 5Zm220 36h240l-68-6-16-7-26-3-23 6-41 1-17 5Zm474-49h243l-35-5-54-3-36-8-44 8-27 1ZM164 145h183l-69-4-22-5-35 4Z"/>
+  <path fill="#da7455" d="M0 145 91 94l32 22 25-6 75 56 52 9 90-36 39 11 79-39 26 10 17-10 44 14 51-37 99 42 23-18 22 4 29-30 66 21 44-22 96 23v236H0Z"/>
+  <path fill="#b65549" d="m0 133 72-17 53 20 33 1 91 39 60 11 86-21 36 4 86-29 40 2 45-12 73 8 113-20 73 24 139-56v257H0Z"/>
+  <path fill="#86414a" d="m0 163 105-10 78 24 94 21 72-5 127-27 68 20 66-15 78 5 129-34 41 10 142-26v218H0Z"/>
+  <path fill="#593847" d="m0 164 95-1 93 29 132 30 85-14 189-15 130-20 83 10 193-40v201H0Z"/>
+  <g fill="#593847">
+    <use href="#trees" transform="translate(92 145) scale(.67 .45)"/><use href="#trees" transform="translate(155 158) scale(.8 .5)"/>
+    <use href="#trees" transform="translate(235 185) scale(.8 .49)"/><use href="#trees" transform="translate(328 174) scale(.72 .58)"/>
+    <use href="#trees" transform="translate(400 157) scale(.75 .59)"/><use href="#trees" transform="translate(465 144) scale(.9 .7)"/>
+    <use href="#trees" transform="translate(774 124) scale(.9 .76)"/><use href="#trees" transform="translate(847 113) scale(1 .85)"/>
+  </g>
+  <use href="#bird" transform="translate(399 53) rotate(-12) scale(.72)"/>
+  <use href="#bird" transform="translate(438 61) rotate(10) scale(.9)"/>
+  <use href="#bird" transform="translate(462 41) rotate(-12) scale(.56)"/>
+  <use href="#wing" x="352"/><use href="#wing" x="675"/>
+  <path fill="#60323b" d="M576 311V172h25V99h69v73h22v139Z"/>
+  <path fill="#b2513e" d="M594 217V117h72v100Z"/>
+  <path fill="#ed9154" d="M597 196v-82h6v82zm54 0v-82h5v82z"/>
+  <path fill="#37313c" d="m579 116 15-18 16-6q11-21 22-62 8 39 22 62l14 6 15 18Z"/>
+  <path fill="#793842" d="m589 112 22-17 21-65-9 73Zm43-82 19 65-9-2Z"/>
+  <path d="M632 41V15m0 4 25 5-25 5" stroke="#3e2c35" stroke-width="3" fill="#3e2c35"/>
+  <path d="M584 116h94m-91 57h88m-95 9h104" stroke="#f59e5f" stroke-width="5"/>
+  <circle cx="629" cy="145" r="21" fill="#ffdb89" stroke="#673234" stroke-width="5"/>
+  <path d="M642 137l-13 8-1 11" stroke="#50303b" stroke-width="3.5" fill="none"/>
+  <path fill="#723338" d="M550 310v-79l80-42 80 42v79Z"/>
+  <path fill="#3a303a" d="M542 231h174l-86-47Z"/>
+  <path fill="#d76c42" d="m549 232 81-42 79 42Z"/>
+  <path fill="#994437" d="m574 226 56-28 54 28Z"/>
+  <circle cx="630" cy="214" r="6" fill="#f3aa5d"/>
+  <path fill="#3f2b36" d="M569 243h123v61H569Z"/>
+  <path fill="#ffbe6d" d="M612 302v-34a18 18 0 0 1 36 0v34Z"/>
+  <path d="M630 250v56m-19-34h38" stroke="#723338" stroke-width="4"/>
+  <path d="M567 240v65m30-65v65m65-65v65m30-65v65" stroke="#db7546" stroke-width="14"/>
+  <path d="M562 240v65m30-65v65m65-65v65m30-65v65" stroke="#ffb864" stroke-width="4"/>
+  <path d="M542 233h175m-168 7h161m-153 64h145m-152 7h158m-165 7h172" stroke="#e8874e" stroke-width="5"/>
+  <g fill="#332e3a">
+    <use href="#trees" transform="translate(183 174) scale(1.24 1.36)"/>
+    <use href="#trees" transform="translate(720 189) scale(.87 1.16)"/>
+    <use href="#trees" transform="translate(843 111) scale(1.17 1.67)"/>
+    <use href="#fir" transform="translate(503 200) scale(.85 1.08)"/>
+    <path d="M0 234q117-21 259 33t315 41l57 11 68-17 301-32v74H0Z"/>
+  </g>
+  <g fill="#1e232e">
+    <use href="#trees" transform="translate(-9 32) scale(1.72 2.25)"/>
+    <use href="#fir" transform="translate(16 -16) scale(2.25 2.75)"/>
+    <use href="#fir" transform="translate(238 160) scale(1.2 1.65)"/>
+    <use href="#fir" transform="translate(950 55) scale(1.84 2.56)"/>
+    <use href="#fir" transform="translate(1003 10) scale(2.3 2.8)"/>
+    <path d="M0 250q136-4 294 47t359 32q127-9 347-59v74H0Z"/>
+  </g>
+  <rect width="1000" height="344" filter="url(#grain)" opacity=".26" style="mix-blend-mode:overlay"/>
+</svg>
+</template>
+<script>
+const $ = selector => document.querySelector(selector)
+const frame = $('.window'), source = $('#source'), mirror = $('#mirror')
+const reader = $('article'), copy = $('.copy'), outline = $('#outline'), scale = $('#scale')
+const modes = [...document.querySelectorAll('[data-mode]')]
+const esc = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+
+// Just enough syntax to explore the sample in each view.
+function inline(s, raw) {
+  return esc(s).replace(/(\*\*|\*|\x60)(.+?)\1/g, (_,punct,text) => {
+    const tag = punct === '**' ? 'b' : punct === '*' ? 'em' : 'code'
+    const mark = raw ? '<span class="mark">'+punct+'</span>' : ''
+    return mark+'<'+tag+'>'+text+'</'+tag+'>'+mark
+  })
+}
+
+function render() {
+  const rows = [], blocks = []
+  outline.replaceChildren()
+  let tasks = false
+  source.value.split('\n').forEach((s, i) => {
+    const title = s.match(/^(#{1,3}) (.+)$/)
+    const task = s.match(/^- \[([xX ])\] (.*)$/)
+    const art = s.match(/^!\[(.*?)\]\(greendale\.svg\)$/)
+    let line = inline(s, true)
+    if (tasks && !task) blocks.push('</ul>')
+    if (title) {
+      const h = 'h'+title[1].length
+      line = '<b class="head">'+esc(s)+'</b>'
+      blocks.push('<'+h+' data-row="'+i+'">'+inline(title[2],false)+'</'+h+'>')
+      const link = document.createElement('button')
+      link.textContent = title[2]
+      link.style.paddingLeft = (10+12*(title[1].length-1))+'px'
+      link.onclick = () => jump(i)
+      outline.append(link)
+    } else if (art) {
+      line = '<span class="mark">![</span>'+esc(art[1])+'<span class="mark">](</span><span class="path">greendale.svg</span><span class="mark">)</span>'
+      blocks.push('<figure role="img" aria-label="'+esc(art[1]).replaceAll('"','&quot;')+'">'+$('#campus').innerHTML+'</figure>')
+    } else if (s.startsWith('> ')) {
+      line = '<span class="mark">&gt; </span><span class="quote">'+inline(s.slice(2),true)+'</span>'
+      blocks.push('<blockquote>'+inline(s.slice(2),false)+'</blockquote>')
+    } else if (task) {
+      if (!tasks) blocks.push('<ul>')
+      const done = task[1] !== ' '
+      line = '<span class="'+(done?'path':'mark')+'">'+s.slice(0,6)+'</span>'+inline(task[2],true)
+      blocks.push('<li class="'+(done?'done':'')+'"><span>'+inline(task[2],false)+'</span></li>')
+    } else if (s.trim()) blocks.push('<p>'+inline(s,false)+'</p>')
+    tasks = !!task
+    rows.push('<div class="row">'+line+'</div>')
+  })
+  if (tasks) blocks.push('</ul>')
+  if (!outline.childElementCount) outline.innerHTML = '<span>No headings</span>'
+  mirror.innerHTML = rows.join('')
+  copy.innerHTML = blocks.join('\n')
+  const words = (copy.textContent.match(/[\p{L}\d]+(?:['’\-][\p{L}\d]+)*/gu)||[]).length
+  $('#length').innerHTML = words+(words===1?' word':' words')+'<i></i>'+Math.ceil(words/220)+' min read'
+  cursor()
+}
+
+let initial = true
+function cursor() {
+  const prefix = source.value.slice(0, source.selectionDirection==='backward' ? source.selectionStart : source.selectionEnd)
+  const n = prefix.split('\n').length
+  mirror.querySelector('.current')?.classList.remove('current','initial')
+  const row = mirror.children[n-1]
+  row?.classList.add('current')
+  if (initial) row?.classList.add('initial')
+  $('#position').textContent = 'Ln '+n+', Col '+(prefix.length-prefix.lastIndexOf('\n'))
+  mirror.scrollTop = source.scrollTop
+}
+source.oninput = render
+source.onfocus = () => {initial=false; cursor()}
+source.onselectionchange = cursor
+source.onkeyup = source.onclick = cursor
+source.onscroll = () => {mirror.scrollTop = source.scrollTop}
+new ResizeObserver(cursor).observe(source)
+
+const triggers = [...document.querySelectorAll('[aria-controls]')]
+function dismiss() {
+  for (const trigger of triggers) {
+    $('#'+trigger.getAttribute('aria-controls')).hidden = true
+    trigger.setAttribute('aria-expanded','false')
+  }
+}
+for (const trigger of triggers) {
+  const panel = $('#'+trigger.getAttribute('aria-controls'))
+  trigger.onclick = () => {
+    const open = panel.hidden
+    dismiss()
+    if (open) {
+      trigger.setAttribute('aria-expanded','true')
+      panel.hidden = false
+      panel.querySelector('button')?.focus({preventScroll:true})
+    }
+  }
+}
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.popup,.tools')) dismiss()
+})
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    const active = $('[aria-expanded="true"]')
+    dismiss()
+    active?.focus()
+  }
+})
+
+function jump(i) {
+  dismiss()
+  const offset = source.value.split('\n').slice(0,i).reduce((n,line)=>n+line.length+1,0)
+  source.setSelectionRange(offset,offset)
+  if (frame.dataset.view!=='read') {
+    source.focus({preventScroll:true})
+    source.scrollTop = mirror.children[i].offsetTop - 24
+    cursor()
+  } else reader.focus({preventScroll:true})
+  reader.scrollTop = copy.querySelector('[data-row="'+i+'"]').offsetTop - 24
+}
+function switchTo(mode) {
+  dismiss()
+  frame.dataset.view = mode
+  for (const button of modes) button.setAttribute('aria-pressed',button.dataset.mode===mode)
+  cursor()
+}
+for (const button of modes) button.onclick = () => switchTo(button.dataset.mode)
+const [smaller, reset, larger] = scale.children
+function resize(percent) {
+  frame.style.setProperty('--zoom',percent/100)
+  reset.textContent = percent+'%'
+  smaller.disabled = percent <= 80
+  larger.disabled = percent >= 140
+  cursor()
+}
+smaller.onclick = () => resize(parseInt(reset.textContent)-10)
+larger.onclick = () => resize(parseInt(reset.textContent)+10)
+reset.onclick = () => resize(100)
+const start = source.value.indexOf('\n\nFrom the top')
+source.setSelectionRange(start,start)
+render()
+if (modes.some(b=>b.dataset.mode===location.hash.slice(1))) switchTo(location.hash.slice(1))
+</script>
+</body>
+</html>
