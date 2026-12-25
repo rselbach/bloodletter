@@ -4,7 +4,7 @@ set -euo pipefail
 
 : "${RUNNER_TEMP:?}" "${GITHUB_REF_NAME:?}" "${GITHUB_RUN_NUMBER:?}"
 : "${MACOS_CERTIFICATE_P12_BASE64:?}" "${MACOS_CERTIFICATE_PASSWORD:?}"
-: "${APPLE_SIGNING_IDENTITY:?}" "${APPLE_TEAM_ID:?}"
+: "${APPLE_TEAM_ID:?}"
 : "${APPLE_ID:?}" "${APPLE_APP_SPECIFIC_PASSWORD:?}"
 
 readonly version="${GITHUB_REF_NAME#v}"
@@ -18,6 +18,7 @@ readonly root="${staging}/image"
 readonly dmg="${staging}/${filename}"
 readonly mount="${staging}/mount"
 mounted=false
+signing_identity=''
 
 cleanup() {
   if [[ -f "${keychain}" ]]; then
@@ -44,11 +45,19 @@ import_certificate() {
   rm -f "${certificate}"
   security set-key-partition-list -S apple-tool:,apple:,codesign: \
     -s -k "${password}" "${keychain}" >/dev/null
+  security list-keychains -d user -s "${keychain}" login.keychain-db
+  signing_identity="$(security find-identity -v -p codesigning "${keychain}" \
+    | awk -v team="${APPLE_TEAM_ID}" \
+      '/"Developer ID Application:/ && $NF == "(" team ")\"" { print $2 }')"
+  if [[ ! "${signing_identity}" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+    echo "::error::Expected one valid Developer ID Application identity for the configured team" >&2
+    return 1
+  fi
 }
 
 sign() {
   codesign --force --timestamp --keychain "${keychain}" \
-    --sign "${APPLE_SIGNING_IDENTITY}" "$@"
+    --sign "${signing_identity}" "$@"
 }
 
 notarize() {
