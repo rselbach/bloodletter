@@ -1,6 +1,8 @@
 name: Release
 
 on:
+  # Manual runs only redeploy the latest stable release’s signed feed.
+  workflow_dispatch:
   push:
     tags: ['v*']
 
@@ -17,7 +19,7 @@ concurrency:
 
 jobs:
   build:
-    if: ${{ !github.event.deleted }}
+    if: github.event_name == 'push' && !github.event.deleted
     runs-on: macos-26
     environment: release
     timeout-minutes: 45
@@ -120,41 +122,79 @@ jobs:
             --verify-tag --generate-notes --prerelease="${prerelease}" \
             "${dmg}" "${dmg}.sha256" "${zip}" "${zip}.sha256"
 
-      - name: Verify published downloads against the signed feed
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir downloads site
-          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
-            --pattern '*.zip' --pattern '*.dmg' --dir downloads
-          jq -er '.payload | @base64d | fromjson | .artifacts[] | "\(.sha256)  downloads/\(.url | split("/") | last)"' \
-            update.json | sha256sum -c -
-          mv update.json site/
-
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
-        if: ${{ !contains(github.ref_name, '-') }}
-        with:
-          path: site
-
   feed:
     needs: publish
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: >-
+      !cancelled() &&
+      ((needs.publish.result == 'success' && !contains(github.ref_name, '-')) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: pages-stable-feed
     environment: github-pages
     permissions:
+      actions: read
+      contents: read
       pages: write
       id-token: write
+    env:
+      FEED_URL: https://rselbach.github.io/bloodletter/update.json
     steps:
+      - name: Recover the signed feed and verify the published downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          run="${GITHUB_RUN_ID}"
+          build="${GITHUB_RUN_NUMBER}"
+          if [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch ]]; then
+            tag="$(gh release view --json tagName --jq .tagName)"
+            [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            source_run="$(gh run list --workflow release.yml --event push --branch "${tag}" \
+              --limit 1 --json databaseId,number,headSha --jq '.[0]')"
+            run="$(jq -er .databaseId <<<"${source_run}")"
+            build="$(jq -er .number <<<"${source_run}")"
+            commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${tag}" --jq .sha)"
+            jq -e --arg sha "${commit}" '.headSha == $sha' <<<"${source_run}"
+          fi
+          gh run download "${run}" --name bloodletter-macos-arm64 --dir release
+          mkdir site
+          mv release/update.json site/
+          jq -er '.payload | @base64d | fromjson' site/update.json > candidate.json
+          jq -e --arg version "${tag#v}" --argjson build "${build}" \
+            '.version == $version and .build == $build and .channel == "stable"' candidate.json
+          gh release download "${tag}" --pattern '*.zip' --pattern '*.dmg' --dir downloads
+          jq -er '.artifacts[] | "\(.sha256)  downloads/\(.url | split("/") | last)"' \
+            candidate.json | sha256sum -c -
+
       - name: Prevent an older build replacing the stable feed
         run: |
           status="$(curl -sS --retry 3 -o live.json -w '%{http_code}' \
-            "https://rselbach.github.io/bloodletter/update.json?run=${GITHUB_RUN_ID}")"
+            "${FEED_URL}?run=${GITHUB_RUN_ID}")"
           if [[ "${status}" != 404 ]]; then
             [[ "${status}" == 200 ]]
-            jq -e --argjson build "${GITHUB_RUN_NUMBER}" \
-              '(.payload | @base64d | fromjson | .build) < $build' live.json
+            if ! cmp -s live.json site/update.json; then
+              jq -e --slurpfile candidate candidate.json \
+                '(.payload | @base64d | fromjson | .build) < $candidate[0].build' live.json
+            fi
           fi
-      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+          name: github-pages-${{ github.run_attempt }}
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+      - name: Confirm the updater receives the exact signed feed
+        run: |
+          for delay in 0 5 10 15 30 60 90; do
+            sleep "${delay}"
+            if curl -fsS --max-time 15 "${FEED_URL}" -o live.json && cmp -s live.json site/update.json; then
+              exit 0
+            fi
+          done
+          echo "::error::Pages is not serving the signed feed. Run Release manually from main to redeploy." >&2
+          exit 1
