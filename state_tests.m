@@ -52,5 +52,17 @@ int main(int argc, const char *argv[]) {
         [store flush];
         assert([reader openPath:@"/Greendale/Britta.md" text:text].mode == 1);
         assert([reader openPath:@"/Greendale/Annie.md" text:text].mode == 0);
+
+        // Each open tab has its own pending write to the same database.
+        ViewState left = [store openPath:troy text:text];
+        ViewState right = [reader openPath:abed text:text];
+        left.selection = NSMakeRange(5,0);
+        right.readerY = 640;
+        [store update:left];
+        [reader update:right];
+        [reader flush];
+        [store flush];
+        assert([reader openPath:troy text:text].selection.location == 5);
+        assert([store openPath:abed text:text].readerY == 640);
     }
 }

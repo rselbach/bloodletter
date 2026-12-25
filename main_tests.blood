@@ -21,3 +21,25 @@ test "save round trips UTF-8 and detects an external rewrite" {
         assert std.sys.Fs.read_text(path)? == "Greendale"
     }
 }
+
+test "closing a tab keeps the other document IDs, edits and paths intact" {
+    let w = Workspace {}
+    let first = w.draft()
+    first.id = 8
+    first.text = "Greendale"
+    w.documents.push(move first)
+    w.documents.push(Document { id: 15, path: "/Troy.md" })
+    w.documents.push(Document { id: 16, path: "/Abed.md", mode: 2 })
+
+    assert w.documents[0].name() == "Untitled.md"
+    assert w.draft().name() == "Untitled 2.md"
+    assert w.open_id("").is_none()
+    assert w.open_id("/Troy.md") is .Some(id) && id == 15
+    let i = w.index(15) ?? w.documents.len()
+    let _ = w.documents.remove(i)?
+    assert w.index(15).is_none()
+    assert w.open_id("/Troy.md").is_none()
+    assert w.open_id("/Abed.md") is .Some(id) && id == 16
+    assert w.index(16) is .Some(j) && w.documents[j].mode == 2
+    assert w.index(8) is .Some(j) && w.documents[j].text == "Greendale" && w.documents[j].dirty()
+}

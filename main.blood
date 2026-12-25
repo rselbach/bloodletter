@@ -4,7 +4,10 @@ namespace bloodletter
 // returned by panels and controls are copied before the next native call.
 extern service Mac {
     fn start(page: [u8]) = "bl_start"
-    fn next() = "bl_next"
+    fn create(separate: bool) -> u64 = "bl_create"
+    fn next() -> u64 = "bl_next"
+    fn focus(id: u64) = "bl_focus"
+    fn close() = "bl_close"
     fn size() -> u64 = "bl_size"
     fn copy(mut dst: [u8]) = "bl_copy"
     fn canonical(path: [u8]) = "bl_canonical"
@@ -28,12 +31,17 @@ fn response() -> str needs { Mac } {
 }
 
 struct Document {
+    id: u64 = 0
+    untitled: u64 = 1
+    mode: u32 = 1
+    zoom: u32 = 100
     path: str = ""
     saved: str = ""
     text: str = ""
 }
 
 fn Document.name(d: Document) -> str {
+    if d.path.is_empty() && d.untitled > 1 { return "Untitled ${d.untitled}.md" }
     std.path.file_name(d.path) ?? "Untitled.md"
 }
 
@@ -95,73 +103,129 @@ fn refresh(d: Document) needs { Mac } {
     Mac.finish(statistics(page.words), render(d.text))
 }
 
-fn load_document(path: str) -> Option<Document> needs { Mac, std.sys.Fs } {
-    Mac.canonical(path)
-    let d = Document.open(response())
-    if d is .None {
-        let _ = Mac.alert("Couldn’t open $path as UTF-8 text.", "OK", false)
+fn Document.present(d: Document) needs { Mac } {
+    Mac.present(d.name(), d.path, d.dirty(), d.mode, d.zoom)
+}
+
+fn Document.command(mut d: Document, action: str) needs { Mac, std.sys.Fs, std.os.Libc } {
+    let redraw = false
+    match action {
+        "edit" => d.mode = 0
+        "split" => d.mode = 1
+        "read" => d.mode = 2
+        "larger" => d.zoom = std.num.min(160, d.zoom + 10)
+        "smaller" => d.zoom = std.num.max(80, d.zoom - 10)
+        "reset" => d.zoom = 100
+        "change" => {
+            Mac.source()
+            d.text = response()
+            redraw = true
+        }
+        "save" | "saveAs" => redraw = d.save(action == "saveAs")
+        _ => { return }
     }
-    move d
+    d.present()
+    if redraw { refresh(d) }
+}
+
+// AppKit can reorder and detach tabs. Commands carry the originating window's
+// stable ID, independent of the current focus and the visual tab order.
+struct Workspace {
+    documents: Vec<Document> = []
+    untitled: u64 = 0
+}
+
+fn Workspace.draft(mut w: Workspace) -> Document {
+    w.untitled += 1
+    Document { untitled: w.untitled }
+}
+
+fn Workspace.add(mut w: Workspace, move d: Document, separate: bool) needs { Mac } {
+    d.id = Mac.create(separate)
+    d.mode = Mac.replace(d.path, d.text)
+    d.present()
+    refresh(d)
+    w.documents.push(move d)
+}
+
+fn Workspace.open_id(w: Workspace, path: str) -> Option<u64> {
+    if path.is_empty() { return .None }
+    for d in w.documents {
+        if d.path == path { return .Some(d.id) }
+    }
+    .None
+}
+
+fn Workspace.open(mut w: Workspace, path: str) needs { Mac, std.sys.Fs } {
+    Mac.canonical(path)
+    let canonical = response()
+    if w.open_id(canonical) is .Some(id) {
+        Mac.focus(id)
+        return
+    }
+    let .Some(d) = Document.open(canonical) else {
+        let _ = Mac.alert("Couldn’t open $path as UTF-8 text.", "OK", false)
+        return
+    }
+    w.add(move d, false)
+}
+
+fn Workspace.index(w: Workspace, id: u64) -> Option<u64> {
+    w.documents.find_index { d => d.id == id }
+}
+
+fn Workspace.command(mut w: Workspace, id: u64, action: str) needs { Mac, std.sys.Fs, std.os.Libc } {
+    let .Some(i) = w.index(id) else { return }
+    if action != "close" {
+        w.documents[i].command(action)
+        return
+    }
+    if w.documents[i].dirty() { Mac.focus(id) }
+    if !w.documents[i].may_close() { return }
+    let _ = w.documents.try_remove(i)
+    Mac.close()
+}
+
+fn Workspace.may_quit(mut w: Workspace) -> bool needs { Mac, std.sys.Fs, std.os.Libc } {
+    // Keep all tabs alive until the last prompt succeeds. If Quit is cancelled,
+    // edits are still available even in tabs where Don't Save was chosen.
+    for d in mut w.documents {
+        if !d.dirty() { continue }
+        Mac.focus(d.id)
+        if !d.may_close() { return false }
+        d.present()
+    }
+    true
 }
 
 fn run(args: Vec<str>) -> u8 needs { Mac, std.sys.Fs, std.os.Libc } {
     Mac.start(reader_page())
     defer Mac.stop()
-    let doc = Document {}
-    if !args.is_empty() && !args[0].starts_with("-psn_") {
-        let .Some(d) = load_document(args[0]) else { return 1 }
-        doc = move d
+    let workspace = Workspace {}
+    for path in args {
+        if !path.starts_with("-psn_") { workspace.open(path) }
     }
-    let mode = Mac.replace(doc.path, doc.text)
-    let zoom: u32 = 100
-    let redraw = true
+    if workspace.documents.is_empty() && !args.is_empty() && !args[0].starts_with("-psn_") {
+        return 1
+    }
     while true {
-        Mac.present(doc.name(), doc.path, doc.dirty(), mode, zoom)
-        if redraw {
-            refresh(doc)
-            redraw = false
-        }
-        Mac.next()
+        let id = Mac.next()
         let action = response()
         match action {
-            "edit" => mode = 0
-            "split" => mode = 1
-            "read" => mode = 2
-            "larger" => zoom = std.num.min(160, zoom + 10)
-            "smaller" => zoom = std.num.max(80, zoom - 10)
-            "reset" => zoom = 100
-            "change" => {
-                Mac.source()
-                doc.text = response()
-                redraw = true
+            "new" | "window" => {
+                let draft = workspace.draft()
+                workspace.add(move draft, action == "window")
             }
-            "save" | "saveAs" => {
-                if doc.save(action == "saveAs") { redraw = true }
+            "open" => {
+                Mac.choose(false, "")
+                let path = response()
+                if !path.is_empty() { workspace.open(path) }
             }
+            _ if action.starts_with("/") => workspace.open(action)
             "quit" => {
-                if doc.may_close() { return 0 }
+                if workspace.may_quit() { return 0 }
             }
-            "new" => {
-                if !doc.may_close() { continue }
-                doc = Document {}
-                let _ = Mac.replace(doc.path, doc.text)
-                if mode == 2 { mode = 1 }
-                redraw = true
-            }
-            _ if action == "open" || action.starts_with("/") => {
-                // Finder supplies an absolute path. The menu asks for one.
-                let path = action.clone()
-                if action == "open" {
-                    Mac.choose(false, "")
-                    path = response()
-                }
-                if path.is_empty() || !doc.may_close() { continue }
-                let .Some(d) = load_document(path) else { continue }
-                doc = move d
-                mode = Mac.replace(doc.path, doc.text)
-                redraw = true
-            }
-            _ => ()
+            _ => workspace.command(id, action)
         }
     }
     0

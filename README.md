@@ -1,6 +1,6 @@
 # Bloodletter
 
-A single-document Markdown editor and reader for macOS. Blood owns the document,
+A Markdown editor and reader for macOS with native tabs and windows. Blood owns the documents,
 commands, atomic saves, syntax marks, outline, and GitHub-flavored Markdown
 rendering. An Objective-C adapter hosts AppKit's text view and WebKit's reader.
 
@@ -22,14 +22,16 @@ SQLite state tests.
 ## Use
 
 - Press ⌘1, ⌘2, or ⌘3 for Edit, Split, or Read. Use the outline to jump to a heading.
-- Press ⌘N to start a document, ⌘O to open one, ⌘S to save, or ⇧⌘S to save a copy under a new name.
+- Press ⌘N or ⌘T for a new tab and ⇧⌘N for a separate window. Drag a tab out
+  to make a window, or choose Window → Merge All Windows to bring them together.
+- Press ⌘O to open one or more files. Opening a file that's already open selects its tab.
+- Press ⌘S to save, ⇧⌘S to save under a new name, or ⌘W to close the current tab.
 - Use Aa to change text size. Press ⌘0 to reset it.
 
 Files open in Read by default. When you reopen a file, Bloodletter restores its
 last mode, cursor or selection, and scroll positions in both panes.
 It stores this information automatically by file path in
-`~/Library/Application Support/Bloodletter/state.sqlite3`. Use ⌘S to save
-changes to the Markdown itself.
+`~/Library/Application Support/Bloodletter/state.sqlite3`.
 
 Documents are UTF-8. The reader escapes raw HTML and displays local images from
 the document folder and its subfolders. Remote images are blocked. Edit Markdown

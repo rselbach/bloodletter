@@ -1,5 +1,6 @@
-// Single-window AppKit adapter. Commands cross into Blood after event dispatch,
-// so panels and text notifications never re-enter the document model.
+// Each AppKit window (including a tab) owns one editor and reader.
+// Commands cross into Blood after event dispatch so panels and text
+// notifications never re-enter the document model.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import "state.h"
@@ -54,17 +55,15 @@ static NSUInteger lineNumber(NSString *s, NSUInteger pos) {
 }
 @end
 
-@interface Host : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler>
+@interface Host : NSObject <NSWindowDelegate, NSToolbarDelegate, NSTextViewDelegate, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler>
 @property NSWindow *window;
 @property NSScrollView *scroll;
 @property SourceView *editor;
 @property WKWebView *reader;
-@property NSTextField *name, *format, *position, *stats;
+@property NSTextField *format, *position, *stats;
 @property NSSegmentedControl *modes;
 @property NSButton *type, *list;
-@property NSImageView *nib;
-@property NSMenu *outline, *sizes;
-@property NSMutableArray<NSString *> *events;
+@property NSMenu *outline;
 @property NSString *folder, *html;
 @property StateStore *store;
 @property BOOL ready, resetScroll, restoring;
@@ -73,7 +72,25 @@ static NSUInteger lineNumber(NSString *s, NSUInteger pos) {
 @property unsigned zoom;
 @end
 
-static Host *app;
+@interface Command : NSObject
+@property NSUInteger documentID;
+@property NSString *action;
+@end
+@implementation Command
+@end
+
+@interface Controller : NSObject <NSApplicationDelegate, NSMenuItemValidation>
+@property NSMutableDictionary<NSNumber *, Host *> *hosts;
+@property NSMutableArray<Command *> *events;
+@property NSString *page;
+@property NSMenu *sizes;
+@property NSUInteger nextID;
+- (void)enqueue:(NSString *)action from:(Host *)host;
+@end
+
+static Controller *controller;
+// Bound by create, next or focus. AppKit callbacks always use their own Host.
+static Host *current;
 static NSData *reply;
 static void respond(NSString *text) { reply = [text dataUsingEncoding:NSUTF8StringEncoding]; }
 uint64_t bl_size(void) { return reply.length; }
@@ -86,50 +103,108 @@ static NSMenu *menu(NSString *title) {
     item.submenu = [[NSMenu alloc] initWithTitle:title];
     return item.submenu;
 }
-static void command(NSMenu *m, NSString *label, NSString *key, NSString *action) {
+static NSMenuItem *command(NSMenu *m, NSString *label, NSString *key, NSString *action) {
     NSMenuItem *item = [m addItemWithTitle:label action:@selector(command:) keyEquivalent:key];
-    item.target = app;
+    item.target = controller;
     item.representedObject = action;
+    return item;
 }
-static NSTextField *label(NSString *text, CGFloat size, uint32_t color) {
+static NSTextField *label(NSWindow *window, NSString *text, CGFloat size, uint32_t color) {
     NSTextField *field = [NSTextField labelWithString:text];
     field.font = [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
     field.textColor = rgb(color);
     field.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [app.window.contentView addSubview:field];
+    [window.contentView addSubview:field];
     return field;
 }
-static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
+static NSButton *tool(Host *host, NSString *name, NSString *symbol, SEL action) {
     NSImage *image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:name];
-    NSButton *button = [NSButton buttonWithImage:image target:app action:action];
+    NSButton *button = [NSButton buttonWithImage:image target:host action:action];
     button.bordered = NO;
     button.toolTip = name;
-    [app.window.contentView addSubview:button];
+    [button sizeToFit];
     return button;
 }
 
-@implementation Host
+static Host *frontHost(void) {
+    id delegate = NSApp.mainWindow.delegate;
+    if ([delegate isKindOfClass:Host.class]) return delegate;
+    // Closing a detached window can leave the surviving group without a main window.
+    for (NSWindow *window in NSApp.orderedWindows) {
+        if (window.visible && [window.delegate isKindOfClass:Host.class]) return (Host *)window.delegate;
+    }
+    return nil;
+}
+
+@implementation Controller
+- (void)applicationDidFinishLaunching:(NSNotification *)note {
+    // Finder sends openURLs before this notification, after bl_start returns.
+    if (!_hosts.count && !_events.count) [self enqueue:@"new" from:nil];
+}
+- (void)enqueue:(NSString *)action from:(Host *)host {
+    Command *event = [Command new];
+    event.action = action;
+    event.documentID = host.documentID;
+    [_events addObject:event];
+    if (_events.count > 1) return;
+    // AppKit may call back while bl_next is still waiting for an NSEvent.
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                                  modifierFlags:0 timestamp:0 windowNumber:0 context:nil
+                                        subtype:0 data1:0 data2:0];
+    [NSApp postEvent:wake atStart:YES];
+}
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
     for (NSURL *url in urls) {
-        if (!url.isFileURL) continue;
-        [_events addObject:url.path];
-        // Finder can call this delegate while bl_next is waiting for an NSEvent.
-        NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
-                                     modifierFlags:0 timestamp:0 windowNumber:0 context:nil
-                                           subtype:0 data1:0 data2:0];
-        [application postEvent:wake atStart:YES];
-        break;
+        if (url.isFileURL) [self enqueue:url.path from:nil];
     }
 }
-- (void)command:(NSMenuItem *)sender { [_events addObject:sender.representedObject]; }
-- (void)mode:(NSSegmentedControl *)sender { [_events addObject:@[@"edit",@"split",@"read"][sender.selectedSegment]]; }
-- (BOOL)windowShouldClose:(NSWindow *)sender { [_events addObject:@"quit"]; return NO; }
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible {
+    if (!_hosts.count && !_events.count) [self enqueue:@"new" from:nil];
+    return YES;
+}
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    [_events addObject:@"quit"];
+    [self enqueue:@"quit" from:nil];
     return NSTerminateCancel;
 }
+- (void)command:(NSMenuItem *)sender {
+    [self enqueue:sender.representedObject from:frontHost()];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return frontHost() || [@[@"new", @"window", @"open", @"quit"] containsObject:item.representedObject];
+}
+@end
+
+@implementation Host
+- (void)newWindowForTab:(id)sender { [controller enqueue:@"new" from:self]; }
+- (void)mode:(NSSegmentedControl *)sender {
+    [controller enqueue:@[@"edit",@"split",@"read"][sender.selectedSegment] from:self];
+}
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    [controller enqueue:@"close" from:self];
+    return NO;
+}
+- (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
+    return @[NSToolbarFlexibleSpaceItemIdentifier, @"mode", NSToolbarFlexibleSpaceItemIdentifier, @"size", @"outline"];
+}
+- (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)toolbar {
+    return [self toolbarDefaultItemIdentifiers:toolbar];
+}
+- (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSString *)identifier
+     willBeInsertedIntoToolbar:(BOOL)inserting {
+    NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
+    item.autovalidates = NO;
+    if ([identifier isEqual:@"mode"]) {
+        item.label = @"View Mode";
+        item.view = _modes;
+    } else {
+        NSButton *button = [identifier isEqual:@"size"] ? _type : _list;
+        item.label = button.toolTip;
+        item.view = button;
+    }
+    return item;
+}
 - (void)showOutline:(NSButton *)button { [_outline popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,button.bounds.size.height) inView:button]; }
-- (void)showSizes:(NSButton *)button { [_sizes popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,button.bounds.size.height) inView:button]; }
+- (void)showSizes:(NSButton *)button { [controller.sizes popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,button.bounds.size.height) inView:button]; }
 - (void)jump:(NSMenuItem *)item {
     NSUInteger index = [_outline indexOfItem:item];
     NSRange caret = NSMakeRange(MIN(item.tag,_editor.string.length),0);
@@ -144,7 +219,9 @@ static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
     [_window makeFirstResponder:_scroll.hidden ? (NSView *)_reader : _editor];
 }
 - (void)textDidChange:(NSNotification *)note {
-    if (![_events.lastObject isEqual:@"change"]) [_events addObject:@"change"];
+    Command *last = controller.events.lastObject;
+    if (last.documentID != _documentID || ![last.action isEqual:@"change"])
+        [controller enqueue:@"change" from:self];
 }
 - (void)rememberView {
     if (_restoring) return;
@@ -171,32 +248,21 @@ static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
     _position.stringValue = [NSString stringWithFormat:@"Ln %lu, Col %lu",(unsigned long)lineNumber(text,start),(unsigned long)column];
     _editor.needsDisplay = YES;
 }
-- (void)windowDidResize:(NSNotification *)note { [self layout]; }
+- (void)contentResized:(NSNotification *)note { [self layout]; }
 - (void)layout {
     NSSize size = _window.contentView.bounds.size;
     CGFloat w = size.width, h = size.height, mid = floor(w*.5);
     BOOL split = !_scroll.hidden && !_reader.hidden;
     BOOL stacked = split && w < 660;
-    CGFloat height = h-85, half = floor(height*.5);
+    CGFloat height = h-31, half = floor(height*.5);
     _scroll.frame = NSMakeRect(0,31+(stacked?half:0),split && !stacked ? mid : w,stacked?height-half:height);
     _reader.frame = NSMakeRect(split && !stacked ? mid : 0,31,split && !stacked ? w-mid : w,stacked?half:height);
     CGFloat margin = MAX(45,(_scroll.contentSize.width-760)/2);
     _editor.textContainerInset = NSMakeSize(margin,28);
-    _modes.frame = NSMakeRect(mid-116,h-42,232,30);
-    _nib.hidden = w < 660;
-    _nib.frame = NSMakeRect(85,h-38,19,22);
-    CGFloat left = _nib.hidden ? 84 : 110;
-    _name.frame = NSMakeRect(left,h-37,MAX(0,mid-left-123),20);
-    _type.frame = NSMakeRect(w-83,h-42,32,30);
-    _list.frame = NSMakeRect(w-45,h-42,32,30);
     _format.frame = NSMakeRect(17,6,118,18);
     _position.frame = NSMakeRect(mid-85,6,170,18);
     _stats.frame = NSMakeRect(w-212,6,195,18);
     _position.hidden = _scroll.hidden || w < 590;
-    for (int i=0;i<3;i++) {
-        NSButton *b = [_window standardWindowButton:i];
-        [b setFrameOrigin:NSMakePoint(16+i*20,b.superview.bounds.size.height-34)];
-    }
 }
 
 - (void)updateReader {
@@ -204,17 +270,13 @@ static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
     [_reader callAsyncJavaScript:@"const y = reset ? position : scrollY;"
                                  "document.body.innerHTML = html; scrollTo(0, y);"
                                  "window.onscroll = () => window.webkit.messageHandlers.positionChanged"
-                                 ".postMessage([generation, scrollY]);"
-                       arguments:@{@"html":_html, @"reset":@(_resetScroll), @"position":@(_readerY),
-                                   @"generation":@(_documentID)}
+                                 ".postMessage(scrollY);"
+                       arguments:@{@"html":_html, @"reset":@(_resetScroll), @"position":@(_readerY)}
                          inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
     _resetScroll = NO;
 }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    // WebKit can deliver a final scroll from the previous document after Open.
-    NSArray *position = message.body;
-    if ([position[0] unsignedIntegerValue] != _documentID) return;
-    _readerY = MAX(0, [position[1] doubleValue]);
+    _readerY = MAX(0, [message.body doubleValue]);
     [self rememberView];
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
@@ -259,11 +321,15 @@ static void installMenus(void) {
     [application addItemWithTitle:@"Hide Bloodletter" action:@selector(hide:) keyEquivalent:@"h"];
     command(application,@"Quit Bloodletter",@"q",@"quit");
     NSMenu *file = menu(@"File");
-    command(file,@"New",@"n",@"new");
+    command(file,@"New Tab",@"t",@"new");
+    NSMenuItem *alternate = command(file,@"New",@"n",@"new");
+    alternate.hidden = YES;
+    alternate.allowsKeyEquivalentWhenHidden = YES;
+    command(file,@"New Window",@"N",@"window");
     command(file,@"Open…",@"o",@"open");
     command(file,@"Save",@"s",@"save");
     command(file,@"Save As…",@"S",@"saveAs");
-    command(file,@"Close",@"w",@"quit");
+    [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     NSMenu *edit = menu(@"Edit");
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
     [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
@@ -276,68 +342,88 @@ static void installMenus(void) {
     command(view,@"Edit",@"1",@"edit");
     command(view,@"Split",@"2",@"split");
     command(view,@"Read",@"3",@"read");
-    app.sizes = [NSMenu new];
-    for (NSMenu *m in @[view,app.sizes]) {
+    controller.sizes = [NSMenu new];
+    for (NSMenu *m in @[view,controller.sizes]) {
         command(m,@"Larger Text",@"=",@"larger");
         command(m,@"Smaller Text",@"-",@"smaller");
         command(m,@"Actual Size",@"0",@"reset");
     }
-    app.outline = [NSMenu new];
+    NSMenu *windows = menu(@"Window");
+    NSApp.windowsMenu = windows;
+    [windows addItemWithTitle:@"Show Previous Tab" action:@selector(selectPreviousTab:) keyEquivalent:@"{"];
+    [windows addItemWithTitle:@"Show Next Tab" action:@selector(selectNextTab:) keyEquivalent:@"}"];
+    [windows addItemWithTitle:@"Move Tab to New Window" action:@selector(moveTabToNewWindow:) keyEquivalent:@""];
+    [windows addItemWithTitle:@"Merge All Windows" action:@selector(mergeAllWindows:) keyEquivalent:@""];
 }
 
 void bl_start(const uint8_t *page, size_t n) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        app = [Host new];
-        app.store = [StateStore new];
-        app.events = [NSMutableArray array];
-        NSApp.delegate = app;
+        controller = [Controller new];
+        controller.hosts = [NSMutableDictionary dictionary];
+        controller.events = [NSMutableArray array];
+        controller.page = string(page,n);
+        NSApp.delegate = controller;
         installMenus();
         [NSApp finishLaunching];
+    }
+}
+
+uint64_t bl_create(bool separate) {
+    @autoreleasepool {
+        NSWindow *parent = current.window ?: frontHost().window;
+        Host *host = [Host new];
+        host.documentID = ++controller.nextID;
+        controller.hosts[@(host.documentID)] = host;
+        current = host;
+        host.store = [StateStore new];
+        host.outline = [NSMenu new];
+        host.restoring = YES;
         NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
-                                 NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView;
+                                 NSWindowStyleMaskResizable;
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1160,810)
                                                       styleMask:mask backing:NSBackingStoreBuffered defer:NO];
-        app.window = window;
+        host.window = window;
         window.releasedWhenClosed = NO;
         window.minSize = NSMakeSize(500,400);
         window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-        window.titleVisibility = NSWindowTitleHidden;
-        window.titlebarAppearsTransparent = YES;
+        window.tabbingIdentifier = @"Bloodletter";
+        window.tabbingMode = NSWindowTabbingModeDisallowed;
         window.backgroundColor = rgb(0x292a2e);
-        window.movableByWindowBackground = YES;
-        app.nib = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:@"drop.fill" accessibilityDescription:@"Bloodletter"]];
-        app.nib.contentTintColor = rgb(0xfa8070);
-        app.nib.imageScaling = NSImageScaleProportionallyUpOrDown;
-        [window.contentView addSubview:app.nib];
-        app.name = label(@"",13,0xf1f0ee);
-        app.format = label(@"Markdown",11.5,0xbcbcc3);
-        app.stats = label(@"",11.5,0xbcbcc3);
-        app.stats.alignment = NSTextAlignmentRight;
-        app.position = label(@"",11.5,0xbcbcc3);
-        app.position.alignment = NSTextAlignmentCenter;
-        app.modes = [NSSegmentedControl segmentedControlWithLabels:@[@"Edit",@"Split",@"Read"]
-                                                     trackingMode:NSSegmentSwitchTrackingSelectOne target:app action:@selector(mode:)];
-        app.modes.segmentStyle = NSSegmentStyleRounded;
-        app.modes.selectedSegment = 1;
-        app.modes.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+        host.format = label(window, @"Markdown",11.5,0xbcbcc3);
+        host.stats = label(window, @"",11.5,0xbcbcc3);
+        host.stats.alignment = NSTextAlignmentRight;
+        host.position = label(window, @"",11.5,0xbcbcc3);
+        host.position.alignment = NSTextAlignmentCenter;
+        host.modes = [NSSegmentedControl segmentedControlWithLabels:@[@"Edit",@"Split",@"Read"]
+                                                     trackingMode:NSSegmentSwitchTrackingSelectOne target:host action:@selector(mode:)];
+        host.modes.segmentStyle = NSSegmentStyleRounded;
+        host.modes.selectedSegment = 1;
+        host.modes.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
         for (int i=0;i<3;i++) {
             NSString *symbol = @[@"pencil",@"rectangle.split.2x1",@"book"][i];
-            [app.modes setImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] forSegment:i];
-            [app.modes setWidth:74 forSegment:i];
+            [host.modes setImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] forSegment:i];
+            [host.modes setWidth:74 forSegment:i];
         }
-        [window.contentView addSubview:app.modes];
-        app.type = tool(@"Text size",@"textformat",@selector(showSizes:));
-        app.list = tool(@"Document outline",@"list.bullet",@selector(showOutline:));
+        [host.modes sizeToFit];
+        host.type = tool(host, @"Text size",@"textformat",@selector(showSizes:));
+        host.list = tool(host, @"Document outline",@"list.bullet",@selector(showOutline:));
+
+        NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"Document"];
+        toolbar.delegate = host;
+        toolbar.displayMode = NSToolbarDisplayModeIconOnly;
+        toolbar.centeredItemIdentifiers = [NSSet setWithObject:@"mode"];
+        window.toolbarStyle = NSWindowToolbarStyleUnified;
+        window.toolbar = toolbar;
 
         NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,580,720)];
-        app.scroll = scroll;
+        host.scroll = scroll;
         scroll.hasVerticalScroller = YES;
         scroll.automaticallyAdjustsContentInsets = NO;
         scroll.backgroundColor = rgb(0x202125);
         SourceView *editor = [[SourceView alloc] initWithFrame:scroll.bounds];
-        app.editor = editor;
+        host.editor = editor;
         editor.richText = NO;
         editor.allowsUndo = YES;
         editor.automaticQuoteSubstitutionEnabled = NO;
@@ -355,146 +441,186 @@ void bl_start(const uint8_t *page, size_t n) {
         editor.maxSize = NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
         editor.textContainer.containerSize = NSMakeSize(scroll.contentSize.width,CGFLOAT_MAX);
         editor.textContainer.widthTracksTextView = YES;
-        editor.delegate = app;
+        editor.delegate = host;
         scroll.documentView = editor;
         scroll.contentView.postsBoundsChangedNotifications = YES;
-        [NSNotificationCenter.defaultCenter addObserver:app selector:@selector(editorScrolled:)
+        [NSNotificationCenter.defaultCenter addObserver:host selector:@selector(editorScrolled:)
             name:NSViewBoundsDidChangeNotification object:scroll.contentView];
         [window.contentView addSubview:scroll];
 
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
         config.defaultWebpagePreferences.allowsContentJavaScript = NO;
-        [config.userContentController addScriptMessageHandler:app contentWorld:WKContentWorld.defaultClientWorld
+        [config.userContentController addScriptMessageHandler:host contentWorld:WKContentWorld.defaultClientWorld
                                                        name:@"positionChanged"];
-        [config setURLSchemeHandler:app forURLScheme:@"blood-image"];
-        app.reader = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
-        app.reader.navigationDelegate = app;
-        app.reader.underPageBackgroundColor = rgb(0xfcf9f1);
-        [app.reader loadHTMLString:string(page,n) baseURL:[NSURL URLWithString:@"blood-image://local/"]];
-        [window.contentView addSubview:app.reader];
-        window.delegate = app;
-        [app layout];
-        [window center];
+        [config setURLSchemeHandler:host forURLScheme:@"blood-image"];
+        host.reader = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
+        host.reader.navigationDelegate = host;
+        host.reader.underPageBackgroundColor = rgb(0xfcf9f1);
+        [host.reader loadHTMLString:controller.page baseURL:[NSURL URLWithString:@"blood-image://local/"]];
+        [window.contentView addSubview:host.reader];
+        window.delegate = host;
+        [NSNotificationCenter.defaultCenter addObserver:host selector:@selector(contentResized:)
+            name:NSViewFrameDidChangeNotification object:window.contentView];
+        [host layout];
+        if (parent && !separate) {
+            [parent addTabbedWindow:window ordered:NSWindowAbove];
+        } else if (parent) {
+            [window cascadeTopLeftFromPoint:NSMakePoint(NSMinX(parent.frame)+22, NSMaxY(parent.frame)-22)];
+        } else {
+            [window center];
+        }
         [window makeKeyAndOrderFront:nil];
+        window.tabbingMode = NSWindowTabbingModeAutomatic;
         [window makeFirstResponder:editor];
         [NSApp activate];
+        return host.documentID;
     }
 }
 
-void bl_next(void) {
-    while (!app.events.count) {
+uint64_t bl_next(void) {
+    for (;;) {
         @autoreleasepool {
+            if (controller.events.count) {
+                Command *event = controller.events.firstObject;
+                [controller.events removeObjectAtIndex:0];
+                current = event.documentID ? controller.hosts[@(event.documentID)] : frontHost();
+                if (event.documentID && !current) continue;
+                respond(event.action);
+                return current.documentID;
+            }
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantFuture
                                                   inMode:NSDefaultRunLoopMode dequeue:YES];
             if (event) [NSApp sendEvent:event];
             [NSApp updateWindows];
         }
     }
-    @autoreleasepool {
-        respond(app.events.firstObject);
-        [app.events removeObjectAtIndex:0];
-    }
 }
-void bl_stop(void) {
+
+void bl_focus(uint64_t identifier) {
     @autoreleasepool {
-        [app.store flush];
-        app.store = nil;
-        [app.reader.configuration.userContentController removeScriptMessageHandlerForName:@"positionChanged"
-                                                                            contentWorld:WKContentWorld.defaultClientWorld];
-        [app.reader stopLoading];
-        [app.window close];
-        app.reader = nil;
-        NSApp.delegate = nil;
-        app = nil;
+        current = controller.hosts[@(identifier)];
+        [current restoreFocus];
     }
 }
 
-void bl_source(void) { @autoreleasepool { respond(app.editor.string); } }
+static void closeHost(Host *host) {
+    [host.store flush];
+    host.store = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:host];
+    [host.reader.configuration.userContentController removeScriptMessageHandlerForName:@"positionChanged"
+                                                                          contentWorld:WKContentWorld.defaultClientWorld];
+    [host.reader stopLoading];
+    host.reader.navigationDelegate = nil;
+    host.window.delegate = nil;
+    [host.window close];
+    host.reader = nil;
+    host.window = nil;
+}
+
+void bl_close(void) {
+    @autoreleasepool {
+        [controller.hosts removeObjectForKey:@(current.documentID)];
+        closeHost(current);
+        current = nil;
+        if (!NSApp.keyWindow) [frontHost() restoreFocus];
+    }
+}
+
+void bl_stop(void) {
+    @autoreleasepool {
+        for (Host *host in controller.hosts.allValues) closeHost(host);
+        NSApp.delegate = nil;
+        current = nil;
+        controller = nil;
+    }
+}
+
+void bl_source(void) { @autoreleasepool { respond(current.editor.string); } }
 void bl_saved_as(const uint8_t *path, size_t len) {
-    @autoreleasepool { [app.store saveAs:string(path,len)]; }
+    @autoreleasepool { [current.store saveAs:string(path,len)]; }
 }
 
 uint32_t bl_replace(const uint8_t *path, size_t len, const uint8_t *bytes, size_t n) {
     @autoreleasepool {
-        app.restoring = YES;
-        app.documentID++;
         NSString *text = string(bytes,n);
-        ViewState state = [app.store openPath:string(path,len) text:text];
-        app.editor.string = text;
-        [app.editor.undoManager removeAllActions];
-        [app.editor setSelectedRange:state.selection];
-        app.editorY = state.editorY;
-        app.readerY = state.readerY;
-        [app updatePosition];
-        app.resetScroll = YES;
-        [app restoreFocus];
+        ViewState state = [current.store openPath:string(path,len) text:text];
+        current.editor.string = text;
+        [current.editor.undoManager removeAllActions];
+        [current.editor setSelectedRange:state.selection];
+        current.editorY = state.editorY;
+        current.readerY = state.readerY;
+        [current updatePosition];
+        current.resetScroll = YES;
+        [current restoreFocus];
         return (uint32_t)state.mode;
     }
 }
 void bl_present(const uint8_t *name, size_t n, const uint8_t *path, size_t len, bool dirty, uint32_t mode, uint32_t zoom) {
     @autoreleasepool {
         NSString *title = string(name,n);
-        app.folder = string(path,len).stringByDeletingLastPathComponent;
-        app.window.title = title;
-        app.window.documentEdited = dirty;
-        app.name.stringValue = dirty ? [title stringByAppendingString:@"  •"] : title;
-        if (app.scroll.hidden != (mode==2) || app.reader.hidden != (mode==0)) {
-            app.modes.selectedSegment = mode;
-            app.scroll.hidden = mode==2;
-            app.reader.hidden = mode==0;
-            [app layout];
-            [app.window makeFirstResponder:mode==2 ? (NSView *)app.reader : app.editor];
+        NSString *file = string(path,len);
+        current.folder = file.stringByDeletingLastPathComponent;
+        if (len && ![current.window.representedURL.path isEqual:file])
+            current.window.representedURL = [NSURL fileURLWithPath:file];
+        current.window.title = title;
+        current.window.documentEdited = dirty;
+        if (current.scroll.hidden != (mode==2) || current.reader.hidden != (mode==0)) {
+            current.modes.selectedSegment = mode;
+            current.scroll.hidden = mode==2;
+            current.reader.hidden = mode==0;
+            [current layout];
+            [current.window makeFirstResponder:mode==2 ? (NSView *)current.reader : current.editor];
         }
-        if (zoom != app.zoom) {
-            app.zoom = zoom;
-            app.reader.pageZoom = zoom/100.;
-            app.editor.font = [NSFont monospacedSystemFontOfSize:15*zoom/100. weight:NSFontWeightRegular];
+        if (zoom != current.zoom) {
+            current.zoom = zoom;
+            current.reader.pageZoom = zoom/100.;
+            current.editor.font = [NSFont monospacedSystemFontOfSize:15*zoom/100. weight:NSFontWeightRegular];
             NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
             style.lineHeightMultiple = 1.32;
-            app.editor.defaultParagraphStyle = style;
-            [app.editor.textStorage addAttribute:NSParagraphStyleAttributeName value:style
-                                           range:NSMakeRange(0,app.editor.string.length)];
+            current.editor.defaultParagraphStyle = style;
+            [current.editor.textStorage addAttribute:NSParagraphStyleAttributeName value:style
+                                           range:NSMakeRange(0,current.editor.string.length)];
         }
-        if (app.restoring) {
+        if (current.restoring) {
             // Restore after the pane width and font have determined line wrapping.
-            if (app.editorY > 0) [app.editor.layoutManager ensureLayoutForTextContainer:app.editor.textContainer];
-            [app.editor scrollPoint:NSMakePoint(0, app.editorY)];
-            app.restoring = NO;
+            if (current.editorY > 0) [current.editor.layoutManager ensureLayoutForTextContainer:current.editor.textContainer];
+            [current.editor scrollPoint:NSMakePoint(0, current.editorY)];
+            current.restoring = NO;
         }
-        [app rememberView];
+        [current rememberView];
     }
 }
 
 void bl_begin(void) {
     @autoreleasepool {
-        [app.outline removeAllItems];
-        [app.editor.layoutManager removeTemporaryAttribute:NSStrokeWidthAttributeName forCharacterRange:NSMakeRange(0,app.editor.string.length)];
-        [app.editor.layoutManager removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:NSMakeRange(0,app.editor.string.length)];
+        [current.outline removeAllItems];
+        [current.editor.layoutManager removeTemporaryAttribute:NSStrokeWidthAttributeName forCharacterRange:NSMakeRange(0,current.editor.string.length)];
+        [current.editor.layoutManager removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:NSMakeRange(0,current.editor.string.length)];
     }
 }
 void bl_mark(uint64_t start, uint64_t length, uint32_t color, bool bold) {
     @autoreleasepool {
-        if (start+length > app.editor.string.length) return;
-        if (bold) [app.editor.layoutManager addTemporaryAttribute:NSStrokeWidthAttributeName value:@(-2.5) forCharacterRange:NSMakeRange(start,length)];
-        [app.editor.layoutManager addTemporaryAttribute:NSForegroundColorAttributeName value:rgb(color)
+        if (start+length > current.editor.string.length) return;
+        if (bold) [current.editor.layoutManager addTemporaryAttribute:NSStrokeWidthAttributeName value:@(-2.5) forCharacterRange:NSMakeRange(start,length)];
+        [current.editor.layoutManager addTemporaryAttribute:NSForegroundColorAttributeName value:rgb(color)
                                      forCharacterRange:NSMakeRange(start,length)];
     }
 }
 void bl_heading(const uint8_t *text, size_t n, uint64_t level, uint64_t start) {
     @autoreleasepool {
-        NSMenuItem *item = [app.outline addItemWithTitle:n?string(text,n):@"Untitled" action:@selector(jump:) keyEquivalent:@""];
+        NSMenuItem *item = [current.outline addItemWithTitle:n?string(text,n):@"Untitled" action:@selector(jump:) keyEquivalent:@""];
         item.tag = start;
-        item.target = app;
+        item.target = current;
         item.indentationLevel = level-1;
     }
 }
 void bl_finish(const uint8_t *stats, size_t n, const uint8_t *html, size_t length) {
     @autoreleasepool {
-        app.stats.stringValue = string(stats,n);
-        app.list.enabled = app.outline.numberOfItems > 0;
-        app.html = string(html,length);
-        [app updateReader];
+        current.stats.stringValue = string(stats,n);
+        current.list.enabled = current.outline.numberOfItems > 0;
+        current.html = string(html,length);
+        [current updateReader];
     }
 }
 
@@ -507,9 +633,26 @@ void bl_choose(bool save, const uint8_t *name, size_t n) {
     @autoreleasepool {
         NSSavePanel *panel = save ? NSSavePanel.savePanel : NSOpenPanel.openPanel;
         if (save) panel.nameFieldStringValue = string(name,n);
+        else ((NSOpenPanel *)panel).allowsMultipleSelection = YES;
         NSModalResponse result = [panel runModal];
-        [app restoreFocus];
-        respond(result == NSModalResponseOK ? panel.URL.URLByResolvingSymlinksInPath.path : @"");
+        [current restoreFocus];
+        if (result != NSModalResponseOK) { respond(@""); return; }
+        if (!save) {
+            NSArray<NSURL *> *urls = ((NSOpenPanel *)panel).URLs;
+            for (NSUInteger i = 1; i < urls.count; i++) [controller enqueue:urls[i].path from:nil];
+            respond(urls.firstObject.path);
+            return;
+        }
+        NSString *dest = panel.URL.URLByResolvingSymlinksInPath.path;
+        for (Host *host in controller.hosts.allValues) {
+            if (host == current || ![host.window.representedURL.path isEqual:dest]) continue;
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = @"This file is already open in Bloodletter. Choose another name.";
+            [alert runModal];
+            respond(@"");
+            return;
+        }
+        respond(dest);
     }
 }
 int32_t bl_alert(const uint8_t *message, size_t n, const uint8_t *primary, size_t len, bool discard) {
@@ -521,7 +664,7 @@ int32_t bl_alert(const uint8_t *message, size_t n, const uint8_t *primary, size_
         if (discard) [alert addButtonWithTitle:@"Don’t Save"];
         if (![button isEqual:@"OK"]) [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\e";
         NSModalResponse result = [alert runModal];
-        [app restoreFocus];
+        [current restoreFocus];
         if (result == NSAlertFirstButtonReturn) return 1;
         return discard && result == NSAlertSecondButtonReturn ? 2 : 0;
     }
