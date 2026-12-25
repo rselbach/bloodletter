@@ -11,7 +11,8 @@ extern service Mac {
     fn choose(save: bool, name: [u8]) = "bl_choose"
     fn alert(message: [u8], primary: [u8], discard: bool) -> i32 = "bl_alert"
     fn source() = "bl_source"
-    fn replace(text: [u8]) = "bl_replace"
+    fn replace(path: [u8], text: [u8]) -> u32 = "bl_replace"
+    fn saved_as(path: [u8]) = "bl_saved_as"
     fn present(name: [u8], path: [u8], dirty: bool, mode: u32, zoom: u32) = "bl_present"
     fn begin() = "bl_begin"
     fn mark(start: u64, length: u64, color: u32, bold: bool) = "bl_mark"
@@ -68,7 +69,11 @@ fn Document.save(mut d: Document, save_as: bool) -> bool needs { Mac, std.sys.Fs
             return false
         }
     }
-    if d.write(dest) { return true }
+    let new_path = dest != d.path
+    if d.write(dest) {
+        if new_path { Mac.saved_as(dest) }
+        return true
+    }
     let _ = Mac.alert("Couldn’t save $dest. Your edits are still open. Try Save As.", "OK", false)
     false
 }
@@ -107,9 +112,8 @@ fn run(args: Vec<str>) -> u8 needs { Mac, std.sys.Fs, std.os.Libc } {
         let .Some(d) = load_document(args[0]) else { return 1 }
         doc = move d
     }
-    let mode: u32 = 1
+    let mode = Mac.replace(doc.path, doc.text)
     let zoom: u32 = 100
-    Mac.replace(doc.text)
     let redraw = true
     while true {
         Mac.present(doc.name(), doc.path, doc.dirty(), mode, zoom)
@@ -140,7 +144,7 @@ fn run(args: Vec<str>) -> u8 needs { Mac, std.sys.Fs, std.os.Libc } {
             "new" => {
                 if !doc.may_close() { continue }
                 doc = Document {}
-                Mac.replace(doc.text)
+                let _ = Mac.replace(doc.path, doc.text)
                 if mode == 2 { mode = 1 }
                 redraw = true
             }
@@ -154,7 +158,7 @@ fn run(args: Vec<str>) -> u8 needs { Mac, std.sys.Fs, std.os.Libc } {
                 if path.is_empty() || !doc.may_close() { continue }
                 let .Some(d) = load_document(path) else { continue }
                 doc = move d
-                Mac.replace(doc.text)
+                mode = Mac.replace(doc.path, doc.text)
                 redraw = true
             }
             _ => ()

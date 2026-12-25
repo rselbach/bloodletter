@@ -6,8 +6,9 @@ Package {
     ffi: Ffi {
         symbols: ["bl_*"]
         macos: Link {
-            c_sources: ["mac.m"]
+            c_sources: ["mac.m", "state.m"]
             c_flags: ["-fobjc-arc"]
+            libs: ["sqlite3"]
             frameworks: ["AppKit", "WebKit"]
         }
     }

@@ -16,13 +16,19 @@ open -a "${PWD}/Bloodletter.app" "${PWD}/examples/After hours.md"
 ```
 
 For development, run `blood run -- "examples/After hours.md"` or omit the file
-to start with a blank document. Run `blood test` for the document and parser tests.
+to start with a blank document. Run `make test` for the document, parser, and
+SQLite state tests.
 
 ## Use
 
 - Press ⌘1, ⌘2, or ⌘3 for Edit, Split, or Read. Use the outline to jump to a heading.
 - Press ⌘N to start a document, ⌘O to open one, ⌘S to save, or ⇧⌘S to save a copy under a new name.
 - Use Aa to change text size. Press ⌘0 to reset it.
+
+Bloodletter automatically remembers each file’s mode, cursor or selection, and
+scroll positions in both panes. It stores this information by file path in
+`~/Library/Application Support/Bloodletter/state.sqlite3`. Use ⌘S to save
+changes to the Markdown itself.
 
 Documents are UTF-8. The reader escapes raw HTML and displays local images from
 the document folder and its subfolders. Remote images are blocked. Edit Markdown

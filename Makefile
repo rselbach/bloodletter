@@ -19,3 +19,13 @@ app:
 	    --output-partial-info-plist "$${tmp}/icons.plist"; \
 	  /usr/libexec/PlistBuddy -c "Merge '$${tmp}/icons.plist'" $(contents)/Info.plist
 	codesign --force --sign - Bloodletter.app
+
+.PHONY: test
+test:
+	blood test
+	@set -eu; \
+	  tmp=$$(mktemp -d); \
+	  trap 'rm -rf "$${tmp}"' EXIT; \
+	  $(CC) -fobjc-arc -framework Foundation -lsqlite3 state.m state_tests.m \
+	    -o "$${tmp}/state_tests"; \
+	  "$${tmp}/state_tests" "$${tmp}/state.sqlite3"

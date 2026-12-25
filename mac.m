@@ -2,6 +2,7 @@
 // so panels and text notifications never re-enter the document model.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import "state.h"
 
 static NSString *string(const void *bytes, size_t n) {
     return n ? [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] : @"";
@@ -53,7 +54,7 @@ static NSUInteger lineNumber(NSString *s, NSUInteger pos) {
 }
 @end
 
-@interface Host : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate, WKNavigationDelegate, WKURLSchemeHandler>
+@interface Host : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler>
 @property NSWindow *window;
 @property NSScrollView *scroll;
 @property SourceView *editor;
@@ -65,7 +66,10 @@ static NSUInteger lineNumber(NSString *s, NSUInteger pos) {
 @property NSMenu *outline, *sizes;
 @property NSMutableArray<NSString *> *events;
 @property NSString *folder, *html;
-@property BOOL ready, resetScroll;
+@property StateStore *store;
+@property BOOL ready, resetScroll, restoring;
+@property double editorY, readerY;
+@property NSUInteger documentID;
 @property unsigned zoom;
 @end
 
@@ -135,7 +139,20 @@ static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
 - (void)textDidChange:(NSNotification *)note {
     if (![_events.lastObject isEqual:@"change"]) [_events addObject:@"change"];
 }
-- (void)textViewDidChangeSelection:(NSNotification *)note { [self updatePosition]; }
+- (void)rememberView {
+    if (_restoring) return;
+    [_store update:(ViewState){
+        .mode = _modes.selectedSegment,
+        .selection = _editor.selectedRange,
+        .editorY = MAX(0, _scroll.contentView.bounds.origin.y),
+        .readerY = _readerY
+    }];
+}
+- (void)editorScrolled:(NSNotification *)note { [self rememberView]; }
+- (void)textViewDidChangeSelection:(NSNotification *)note {
+    [self updatePosition];
+    [self rememberView];
+}
 - (void)updatePosition {
     NSUInteger index = _editor.selectedRange.location;
     NSString *text = _editor.string;
@@ -177,10 +194,21 @@ static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
 
 - (void)updateReader {
     if (!_ready || !_html) return;
-    [_reader callAsyncJavaScript:@"const y = reset ? 0 : scrollY; document.body.innerHTML = html; scrollTo(0,y)"
-                       arguments:@{@"html":_html,@"reset":@(_resetScroll)}
+    [_reader callAsyncJavaScript:@"const y = reset ? position : scrollY;"
+                                 "document.body.innerHTML = html; scrollTo(0, y);"
+                                 "window.onscroll = () => window.webkit.messageHandlers.positionChanged"
+                                 ".postMessage([generation, scrollY]);"
+                       arguments:@{@"html":_html, @"reset":@(_resetScroll), @"position":@(_readerY),
+                                   @"generation":@(_documentID)}
                          inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:nil];
     _resetScroll = NO;
+}
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+    // WebKit can deliver a final scroll from the previous document after Open.
+    NSArray *position = message.body;
+    if ([position[0] unsignedIntegerValue] != _documentID) return;
+    _readerY = MAX(0, [position[1] doubleValue]);
+    [self rememberView];
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     _ready = YES;
@@ -255,6 +283,7 @@ void bl_start(const uint8_t *page, size_t n) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         app = [Host new];
+        app.store = [StateStore new];
         app.events = [NSMutableArray array];
         NSApp.delegate = app;
         installMenus();
@@ -321,11 +350,16 @@ void bl_start(const uint8_t *page, size_t n) {
         editor.textContainer.widthTracksTextView = YES;
         editor.delegate = app;
         scroll.documentView = editor;
+        scroll.contentView.postsBoundsChangedNotifications = YES;
+        [NSNotificationCenter.defaultCenter addObserver:app selector:@selector(editorScrolled:)
+            name:NSViewBoundsDidChangeNotification object:scroll.contentView];
         [window.contentView addSubview:scroll];
 
         WKWebViewConfiguration *config = [WKWebViewConfiguration new];
         config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
         config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+        [config.userContentController addScriptMessageHandler:app contentWorld:WKContentWorld.defaultClientWorld
+                                                       name:@"positionChanged"];
         [config setURLSchemeHandler:app forURLScheme:@"blood-image"];
         app.reader = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:config];
         app.reader.navigationDelegate = app;
@@ -357,6 +391,10 @@ void bl_next(void) {
 }
 void bl_stop(void) {
     @autoreleasepool {
+        [app.store flush];
+        app.store = nil;
+        [app.reader.configuration.userContentController removeScriptMessageHandlerForName:@"positionChanged"
+                                                                            contentWorld:WKContentWorld.defaultClientWorld];
         [app.reader stopLoading];
         [app.window close];
         app.reader = nil;
@@ -366,15 +404,25 @@ void bl_stop(void) {
 }
 
 void bl_source(void) { @autoreleasepool { respond(app.editor.string); } }
-void bl_replace(const uint8_t *bytes, size_t n) {
+void bl_saved_as(const uint8_t *path, size_t len) {
+    @autoreleasepool { [app.store saveAs:string(path,len)]; }
+}
+
+uint32_t bl_replace(const uint8_t *path, size_t len, const uint8_t *bytes, size_t n) {
     @autoreleasepool {
-        app.editor.string = string(bytes,n);
+        app.restoring = YES;
+        app.documentID++;
+        NSString *text = string(bytes,n);
+        ViewState state = [app.store openPath:string(path,len) text:text];
+        app.editor.string = text;
         [app.editor.undoManager removeAllActions];
-        [app.editor setSelectedRange:NSMakeRange(0,0)];
-        [app.editor scrollRangeToVisible:NSMakeRange(0,0)];
+        [app.editor setSelectedRange:state.selection];
+        app.editorY = state.editorY;
+        app.readerY = state.readerY;
         [app updatePosition];
         app.resetScroll = YES;
         [app restoreFocus];
+        return (uint32_t)state.mode;
     }
 }
 void bl_present(const uint8_t *name, size_t n, const uint8_t *path, size_t len, bool dirty, uint32_t mode, uint32_t zoom) {
@@ -401,6 +449,13 @@ void bl_present(const uint8_t *name, size_t n, const uint8_t *path, size_t len, 
             [app.editor.textStorage addAttribute:NSParagraphStyleAttributeName value:style
                                            range:NSMakeRange(0,app.editor.string.length)];
         }
+        if (app.restoring) {
+            // Restore after the pane width and font have determined line wrapping.
+            if (app.editorY > 0) [app.editor.layoutManager ensureLayoutForTextContainer:app.editor.textContainer];
+            [app.editor scrollPoint:NSMakePoint(0, app.editorY)];
+            app.restoring = NO;
+        }
+        [app rememberView];
     }
 }
 
