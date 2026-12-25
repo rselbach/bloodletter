@@ -11,6 +11,7 @@ asset compiler for the light and dark app icons. The app runs on macOS 15 or
 later. From this directory, build the locally signed app and open the sample.
 
 ```sh
+blood pkg fetch
 make
 open -a "${PWD}/Bloodletter.app" "${PWD}/examples/After hours.md"
 ```
@@ -36,3 +37,16 @@ It stores this information automatically by file path in
 Documents are UTF-8. The reader escapes raw HTML and displays local images from
 the document folder and its subfolders. Remote images are blocked. Edit Markdown
 in the source pane to change task checkboxes.
+
+## Release
+
+Push a tag such as `v0.1.0` to publish an Apple silicon DMG and its SHA-256
+checksum on GitHub Releases. A tag such as `v0.2.0-rc.1` creates a prerelease.
+The app uses the numeric part of the tag as its version and the Actions run
+number as its build number.
+
+The [release workflow](.github/workflows/release.yml) tests and builds the app,
+signs the app and disk image with Developer ID, submits the DMG to Apple, and
+staples the notarization ticket. It mounts and verifies the image before
+publishing. The six Apple credentials referenced in the workflow belong in
+the GitHub `release` environment, restricted to `v*` tags.
