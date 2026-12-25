@@ -106,7 +106,7 @@ main() {
   ln -s /Applications "${root}/Applications"
   plutil -replace CFBundleShortVersionString -string "${bundle_version}" "${plist}"
   plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER}" "${plist}"
-  lipo -verify_arch arm64 "${app}/Contents/MacOS/Bloodletter"
+  lipo "${app}/Contents/MacOS/Bloodletter" -verify_arch arm64
 
   import_certificate
   sign --options runtime "${app}"
