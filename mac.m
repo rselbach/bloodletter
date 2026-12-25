@@ -111,7 +111,14 @@ static NSButton *tool(NSString *name, NSString *symbol, SEL action) {
 @implementation Host
 - (void)application:(NSApplication *)application openURLs:(NSArray<NSURL *> *)urls {
     for (NSURL *url in urls) {
-        if (url.isFileURL) { [_events addObject:url.path]; break; }
+        if (!url.isFileURL) continue;
+        [_events addObject:url.path];
+        // Finder can call this delegate while bl_next is waiting for an NSEvent.
+        NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                                     modifierFlags:0 timestamp:0 windowNumber:0 context:nil
+                                           subtype:0 data1:0 data2:0];
+        [application postEvent:wake atStart:YES];
+        break;
     }
 }
 - (void)command:(NSMenuItem *)sender { [_events addObject:sender.representedObject]; }
