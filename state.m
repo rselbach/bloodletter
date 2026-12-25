@@ -44,7 +44,8 @@ static NSUInteger boundary(NSString *text, NSUInteger index) {
     [self flush];
     _pending = NO;
     _path = [path copy];
-    _state = (ViewState){.mode = 1};
+    // Open files in Read and keep untitled documents editable in Split.
+    _state = (ViewState){.mode = path.length ? 2 : 1};
     if (!_db || !path.length) return _state;
 
     const char *sql = "SELECT mode, selection_start, selection_length, editor_y, reader_y "

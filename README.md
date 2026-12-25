@@ -25,8 +25,9 @@ SQLite state tests.
 - Press ⌘N to start a document, ⌘O to open one, ⌘S to save, or ⇧⌘S to save a copy under a new name.
 - Use Aa to change text size. Press ⌘0 to reset it.
 
-Bloodletter automatically remembers each file’s mode, cursor or selection, and
-scroll positions in both panes. It stores this information by file path in
+Files open in Read by default. When you reopen a file, Bloodletter restores its
+last mode, cursor or selection, and scroll positions in both panes.
+It stores this information automatically by file path in
 `~/Library/Application Support/Bloodletter/state.sqlite3`. Use ⌘S to save
 changes to the Markdown itself.
 

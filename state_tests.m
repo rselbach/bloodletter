@@ -13,7 +13,7 @@ int main(int argc, const char *argv[]) {
 
         // A second connection sees the last change without a document switch or Save.
         ViewState view = [store openPath:troy text:text];
-        assert(view.mode == 1 && NSEqualRanges(view.selection, NSMakeRange(0,0)));
+        assert(view.mode == 2 && NSEqualRanges(view.selection, NSMakeRange(0,0)));
         view.mode = 0;
         [store update:view];
         view.selection = NSMakeRange(7,4);
@@ -27,16 +27,22 @@ int main(int argc, const char *argv[]) {
 
         // Switching before the timer fires still saves to the outgoing path.
         ViewState other = [store openPath:abed text:text];
-        assert(other.mode == 1 && other.editorY == 0 && other.readerY == 0);
-        other.mode = 2;
+        assert(other.mode == 2 && other.editorY == 0 && other.readerY == 0);
+        other.mode = 1;
         [store update:other];
         assert([store openPath:troy text:text].mode == 0);
-        assert([reader openPath:abed text:text].mode == 2);
+        assert([reader openPath:abed text:text].mode == 1);
+        other.mode = 2;
+        other.readerY = 150;
+        [reader update:other];
+        [reader flush];
+        ViewState reopened = [store openPath:abed text:text];
+        assert(reopened.mode == 2 && reopened.readerY == 150);
         assert(NSEqualRanges([reader openPath:troy text:@"Troy"].selection, NSMakeRange(4,0)));
         assert(NSEqualRanges([reader openPath:troy text:@"Abed: 🎥"].selection, NSMakeRange(6,2)));
 
         // First save and Save As carry the view forward. Later edits stay independent.
-        [store openPath:@"" text:text];
+        assert([store openPath:@"" text:text].mode == 1);
         [store update:view];
         [store saveAs:@"/Greendale/Annie.md"];
         assert([reader openPath:@"/Greendale/Annie.md" text:text].mode == 0);
