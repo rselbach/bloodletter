@@ -171,10 +171,28 @@ static Host *frontHost(void) {
 - (void)command:(NSMenuItem *)sender {
     [self enqueue:sender.representedObject from:frontHost()];
 }
+- (void)showAbout:(NSMenuItem *)sender {
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.alignment = NSTextAlignmentCenter;
+    style.paragraphSpacing = 8;
+    NSMutableAttributedString *credits = [[NSMutableAttributedString alloc]
+        initWithString:@"A Markdown reader and editor for macOS.\nGitHub   ·   Release Notes"
+        attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],
+                     NSForegroundColorAttributeName:NSColor.labelColor,
+                     NSParagraphStyleAttributeName:style}];
+    NSURL *repo = [NSURL URLWithString:@"https://github.com/rselbach/bloodletter"];
+    [credits addAttribute:NSLinkAttributeName value:repo range:[credits.string rangeOfString:@"GitHub"]];
+    [credits addAttribute:NSLinkAttributeName value:[repo URLByAppendingPathComponent:@"releases"]
+                    range:[credits.string rangeOfString:@"Release Notes"]];
+    [NSApp orderFrontStandardAboutPanelWithOptions:@{
+        NSAboutPanelOptionApplicationName:@"Bloodletter", NSAboutPanelOptionCredits:credits
+    }];
+}
 - (void)checkUpdates:(NSMenuItem *)sender {
     [_updates check:sender];
 }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(showAbout:)) return YES;
     if (item.action == @selector(checkUpdates:)) return frontHost() != nil;
     return frontHost() || [@[@"new", @"window", @"open", @"quit"] containsObject:item.representedObject];
 }
@@ -324,11 +342,13 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
 static void installMenus(void) {
     NSApp.mainMenu = [NSMenu new];
     NSMenu *application = menu(@"Bloodletter");
+    NSMenuItem *about = [application addItemWithTitle:@"About Bloodletter" action:@selector(showAbout:) keyEquivalent:@""];
+    about.target = controller;
     if (controller.updates) {
         NSMenuItem *check = [application addItemWithTitle:@"Check for Updates…" action:@selector(checkUpdates:) keyEquivalent:@""];
         check.target = controller;
-        [application addItem:NSMenuItem.separatorItem];
     }
+    [application addItem:NSMenuItem.separatorItem];
     [application addItemWithTitle:@"Hide Bloodletter" action:@selector(hide:) keyEquivalent:@"h"];
     command(application,@"Quit Bloodletter",@"q",@"quit");
     NSMenu *file = menu(@"File");
