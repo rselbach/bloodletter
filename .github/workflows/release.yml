@@ -58,7 +58,7 @@ jobs:
           git diff --exit-code -- package.lock
           echo "commit=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
-      - name: Sign, notarize and verify the disk image
+      - name: Sign, notarize and verify the disk image and update ZIP
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -66,6 +66,17 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: scripts/release-macos.sh
+
+      - name: Sign the stable update feed
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          SIGNING_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: |
+          swiftc updates/Feed.swift scripts/SignFeed.swift -o "${RUNNER_TEMP}/sign-feed"
+          output="${RUNNER_TEMP}/release"
+          minimum="$(plutil -extract LSMinimumSystemVersion raw Info.plist)"
+          "${RUNNER_TEMP}/sign-feed" "${GITHUB_REF_NAME#v}" "${GITHUB_RUN_NUMBER}" \
+            "${minimum}" "${output}" <<<"${SIGNING_KEY}" > "${output}/update.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -86,14 +97,16 @@ jobs:
         with:
           name: bloodletter-macos-arm64
 
-      - name: Publish the verified DMG and checksum
+      - name: Publish the verified release
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           dmg="Bloodletter-${version}-macos-arm64.dmg"
+          zip="${dmg%.dmg}.zip"
           sha256sum -c "${dmg}.sha256"
+          sha256sum -c "${zip}.sha256"
           commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF}" --jq .sha)"
           if [[ "${commit}" != "${BUILD_COMMIT}" ]]; then
             echo "::error::Release tag moved after checkout" >&2
@@ -105,4 +118,43 @@ jobs:
           fi
           gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
             --verify-tag --generate-notes --prerelease="${prerelease}" \
-            "${dmg}" "${dmg}.sha256"
+            "${dmg}" "${dmg}.sha256" "${zip}" "${zip}.sha256"
+
+      - name: Verify published downloads against the signed feed
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir downloads site
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --pattern '*.zip' --pattern '*.dmg' --dir downloads
+          jq -er '.payload | @base64d | fromjson | .artifacts[] | "\(.sha256)  downloads/\(.url | split("/") | last)"' \
+            update.json | sha256sum -c -
+          mv update.json site/
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        if: ${{ !contains(github.ref_name, '-') }}
+        with:
+          path: site
+
+  feed:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: pages-stable-feed
+    environment: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Prevent an older build replacing the stable feed
+        run: |
+          status="$(curl -sS --retry 3 -o live.json -w '%{http_code}' \
+            "https://rselbach.github.io/bloodletter/update.json?run=${GITHUB_RUN_ID}")"
+          if [[ "${status}" != 404 ]]; then
+            [[ "${status}" == 200 ]]
+            jq -e --argjson build "${GITHUB_RUN_NUMBER}" \
+              '(.payload | @base64d | fromjson | .build) < $build' live.json
+          fi
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

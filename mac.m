@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import "state.h"
+#import "updates/Updates.h"
 
 static NSString *string(const void *bytes, size_t n) {
     return n ? [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding] : @"";
@@ -84,6 +85,7 @@ static NSUInteger lineNumber(NSString *s, NSUInteger pos) {
 @property NSMutableArray<Command *> *events;
 @property NSString *page;
 @property NSMenu *sizes;
+@property id<BLUpdates> updates;
 @property NSUInteger nextID;
 - (void)enqueue:(NSString *)action from:(Host *)host;
 @end
@@ -169,7 +171,11 @@ static Host *frontHost(void) {
 - (void)command:(NSMenuItem *)sender {
     [self enqueue:sender.representedObject from:frontHost()];
 }
+- (void)checkUpdates:(NSMenuItem *)sender {
+    [_updates check:sender];
+}
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(checkUpdates:)) return frontHost() != nil;
     return frontHost() || [@[@"new", @"window", @"open", @"quit"] containsObject:item.representedObject];
 }
 @end
@@ -259,7 +265,7 @@ static Host *frontHost(void) {
     _reader.frame = NSMakeRect(split && !stacked ? mid : 0,31,split && !stacked ? w-mid : w,stacked?half:height);
     CGFloat margin = MAX(45,(_scroll.contentSize.width-760)/2);
     _editor.textContainerInset = NSMakeSize(margin,28);
-    _format.frame = NSMakeRect(17,6,118,18);
+    _format.frame = NSMakeRect(17,6,65,18);
     _position.frame = NSMakeRect(mid-85,6,170,18);
     _stats.frame = NSMakeRect(w-212,6,195,18);
     _position.hidden = _scroll.hidden || w < 590;
@@ -318,6 +324,11 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
 static void installMenus(void) {
     NSApp.mainMenu = [NSMenu new];
     NSMenu *application = menu(@"Bloodletter");
+    if (controller.updates) {
+        NSMenuItem *check = [application addItemWithTitle:@"Check for Updates…" action:@selector(checkUpdates:) keyEquivalent:@""];
+        check.target = controller;
+        [application addItem:NSMenuItem.separatorItem];
+    }
     [application addItemWithTitle:@"Hide Bloodletter" action:@selector(hide:) keyEquivalent:@"h"];
     command(application,@"Quit Bloodletter",@"q",@"quit");
     NSMenu *file = menu(@"File");
@@ -364,6 +375,12 @@ void bl_start(const uint8_t *page, size_t n) {
         controller.hosts = [NSMutableDictionary dictionary];
         controller.events = [NSMutableArray array];
         controller.page = string(page,n);
+        NSURL *url = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"Updates.bundle"];
+        if (url && [NSBundle.mainBundle.bundleIdentifier isEqual:@"local.bloodletter.editor"]) {
+            Class updater = [NSBundle bundleWithURL:url].principalClass;
+            controller.updates = [updater new];
+            [controller.updates start:^{ [controller enqueue:@"restart" from:nil]; }];
+        }
         NSApp.delegate = controller;
         installMenus();
         [NSApp finishLaunching];
@@ -392,6 +409,7 @@ uint64_t bl_create(bool separate) {
         window.tabbingMode = NSWindowTabbingModeDisallowed;
         window.backgroundColor = rgb(0x292a2e);
         host.format = label(window, @"Markdown",11.5,0xbcbcc3);
+        if (controller.updates) [window.contentView addSubview:[controller.updates button]];
         host.stats = label(window, @"",11.5,0xbcbcc3);
         host.stats.alignment = NSTextAlignmentRight;
         host.position = label(window, @"",11.5,0xbcbcc3);
@@ -524,6 +542,19 @@ void bl_close(void) {
         closeHost(current);
         current = nil;
         if (!NSApp.keyWindow) [frontHost() restoreFocus];
+    }
+}
+
+bool bl_install_update(bool restart) {
+    @autoreleasepool {
+        if (!controller.updates) return !restart;
+        NSMutableArray *paths = restart ? [NSMutableArray array] : nil;
+        for (Host *host in controller.hosts.allValues) {
+            [host.store flush];
+            NSString *path = host.window.representedURL.path;
+            if (path) [paths addObject:path];
+        }
+        return [controller.updates install:paths];
     }
 }
 

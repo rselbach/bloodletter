@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodletter update notifications</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0; color:var(--foreground, #292a2e); font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif}
+main {max-width:880px; margin:auto; container-type:inline-size}
+button,select {color:inherit; font:inherit; cursor:pointer; border:0; border-radius:7px; background:transparent}
+button {display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:5px 9px}
+button:focus-visible,select:focus-visible {outline:2px solid var(--ring,#4387e8); outline-offset:1px}
+[hidden] {display:none!important}
+.controls,.caption,header,footer,.modes,.modes span,.notice,.actions,.summary,.tools {display:flex; align-items:center}
+.controls {gap:8px; padding:2px 0 0; font-size:12px}
+.controls label {font-weight:550}
+select,.controls button {background:var(--secondary,#ededf0); color:var(--secondary-foreground,#292a2e); padding:5px 9px}
+select {max-width:56%}
+.controls button {margin-left:auto}
+.caption {gap:9px; margin:18px 0 9px}
+.caption b {display:grid; place-items:center; width:22px; height:22px; border-radius:6px; background:var(--secondary,#ededf0); color:var(--secondary-foreground,#292a2e)}
+h2 {font-size:14px; margin:0; font-weight:600; letter-spacing:-.2px}
+.window {
+  --bar:#292a2e; --paper:#fcf9f1; --accent:#ffa08c; --muted-text:#c0bfc6;
+  background:var(--bar); color:#f7f6f5; overflow:hidden; isolation:isolate;
+  position:relative; display:flex; flex-direction:column; height:clamp(346px,56cqw,425px);
+  border-radius:14px; box-shadow:0 2px 5px #0002,0 0 0 1px #19191b55;
+  -webkit-font-smoothing:antialiased;
+}
+header {height:50px; flex:none; padding:0 16px; gap:16px; box-shadow:inset 0 -1px #0003}
+.lights {width:12px; height:12px; border-radius:50%; background:#ff6059; box-shadow:20px 0 #ffbd44,40px 0 #29ca4a; margin-right:40px}
+.filename {font-size:12.5px; font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:calc(50% - 206px)}
+svg {width:16px; height:16px; stroke:currentColor; stroke-width:1.6; fill:none; stroke-linecap:round; stroke-linejoin:round; flex:none}
+.modes {position:absolute; left:50%; transform:translateX(-50%); border-radius:9px; background:#1c1d20; padding:3px; gap:2px}
+.modes span {gap:5px; justify-content:center; height:25px; width:70px; font-size:12px; color:var(--muted-text)}
+.modes span:last-child {background:#505157; color:white; border-radius:6px; box-shadow:inset 0 1px #ffffff12}
+.modes span:last-child svg {color:var(--accent)}
+.tools {margin-left:auto; gap:16px; font:18px Georgia,serif; letter-spacing:-1px}
+.tools svg {width:19px; height:19px}
+article {flex:1; min-height:0; overflow:auto; scrollbar-width:none; background:var(--paper); color:#312c29;
+  font:clamp(16px,2.8cqw,20px)/1.52 Charter,Georgia,serif; padding:clamp(20px,4.2cqw,36px) 8% 40px}
+h1 {font:700 clamp(26px,6.3cqw,48px)/1.12 Charter,Georgia,serif; margin:0 0 .2em; letter-spacing:-.038em; color:#251f1b}
+article em {display:block; font-size:.91em; color:#7b6b60; margin-bottom:1em}
+article img {width:100%; display:block; border-radius:4px}
+footer {height:31px; flex:none; padding:0 15px; font-size:11.5px; gap:12px; color:var(--muted-text)}
+footer span:last-child {margin-left:auto}
+.window button:hover {background:#ffffff15}
+.window button:focus-visible {outline-color:var(--accent)}
+.trigger {font-weight:600; color:var(--accent); font-size:12px; padding:2px 7px; border-radius:6px}
+.trigger[aria-expanded=true] {background:#ffa08c20}
+.notice {background:#35363b; color:#f9f9fa; gap:10px; font-size:12.5px; flex:none; padding:10px 15px; flex-wrap:wrap}
+.summary {gap:10px; flex:1; min-width:max-content}
+.appicon {width:34px; height:34px; border-radius:8px; box-shadow:0 1px 3px #0005}
+strong {font-weight:600}
+.sub {display:block; color:#d1d0d5; font-size:12px; line-height:1.45; margin-top:1px}
+.sub button {padding:0; color:var(--accent); font-size:12px}
+.sub button:hover {text-decoration:underline; background:none}
+.notes {flex-basis:100%; margin:0; color:#e2e1df; font-size:12.5px; padding:8px 0 2px; border-top:1px solid #ffffff25}
+.actions {gap:7px; margin-left:auto}
+.actions button {font-size:12px; font-weight:500; background:#ffffff12; padding:6px 11px}
+.actions .primary {color:#311912; background:var(--accent); font-weight:600}
+.actions .primary:hover {background:#ffb5a5}
+.pop .notice {position:absolute; bottom:38px; left:14px; z-index:1; width:min(316px,calc(100% - 28px)); padding:15px;
+  background:#292a2efa; border:1px solid #ffffff28; border-radius:14px; box-shadow:0 9px 32px #1c13174d,0 2px 5px #0003; gap:12px}
+.pop .notice:after {content:""; position:absolute; bottom:-6px; left:120px; width:12px; height:12px; transform:rotate(45deg); background:#292a2e}
+.pop .summary {min-width:0; flex-basis:100%; gap:12px}
+.pop .summary strong {font-size:14px}
+.pop .appicon {height:43px; width:43px; border-radius:10px}
+.pop .actions {flex:1; justify-content:end}
+.pop .actions button {flex:auto}
+.pop .notes {order:0}
+.strip .notes {order:1}
+progress {display:block; width:150px; height:5px; margin-top:6px; accent-color:var(--accent)}
+@container (max-width:560px) {
+  .filename,.modes svg {display:none}
+  .modes span {width:46px}
+  .tools {gap:9px}
+  header {padding:0 12px}
+  .strip .actions {flex-basis:100%; justify-content:flex-end}
+  .notice {gap:8px; padding:10px 12px}
+  footer {padding:0 9px; gap:5px}
+  footer span:last-child {font-size:10.5px}
+  .pop .notice:after {left:107px}
+  .window {height:375px}
+  .pop .notice {padding:12px}
+}
+@container (max-width:365px) {
+  .tools {font-size:0; gap:0}
+  .trigger:not([hidden]) ~ span {font-size:0}
+  .actions button {padding:6px 8px}
+  .controls {gap:5px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="controls">
+    <label for="stage">Preview</label>
+    <select id="stage">
+      <option value="ready">Update ready</option>
+      <option value="downloading">Downloading</option>
+      <option value="dirty">Unsaved edits</option>
+      <option value="manual">Manual download</option>
+      <option value="error">Download failed</option>
+    </select>
+    <button id="reset">Reset</button>
+  </div>
+  <section class="strip"><div class="caption"><b>A</b><h2>Below the toolbar</h2></div></section>
+  <section class="pop"><div class="caption"><b>B</b><h2>Status bar with popover</h2></div></section>
+</main>
+<template id="document">
+  <div class="window">
+    <header aria-hidden="true">
+      <i class="lights"></i><span class="filename">After hours.md</span>
+      <div class="modes">
+        <span><svg viewBox="0 0 24 24"><path d="m4 16 13-13 4 4-13 13-5 1zM15 5l4 4"/></svg>Edit</span>
+        <span><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M12 4v16"/></svg>Split</span>
+        <span><svg viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Read</span>
+      </div>
+      <div class="tools">Aa<svg viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5" stroke-width="2.1"/></svg></div>
+    </header>
+    <div class="notice" aria-label="Bloodletter update" role="region">
+      <div class="summary">
+        <img class="appicon" src="../assets/light-icon.jpeg" alt="">
+        <div><strong role="status"></strong><div class="sub"></div></div>
+      </div>
+      <p class="notes" hidden>The new fountain pen icon has separate light and dark versions.</p>
+      <div class="actions"></div>
+    </div>
+    <article>
+      <h1>Greendale after hours</h1>
+      <em>By Troy Barnes · October 19</em>
+      <img src="../examples/greendale.svg" alt="Greendale campus at dusk">
+      <p>By six, the <b>study room</b> is empty. Abed and I take the long way home, past the library and down to the football field.</p>
+    </article>
+    <footer>
+      <span>Markdown</span>
+      <button class="trigger" data-action="toggle">
+        <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><path d="M10 14V6m-3.5 3.5L10 6l3.5 3.5"/></svg>
+        <span></span>
+      </button>
+      <span>70 words &nbsp; · &nbsp; 1 min read</span>
+    </footer>
+  </div>
+</template>
+<script>
+const stage = document.querySelector('#stage')
+const notes = '<button data-action="notes" aria-expanded="false">What’s new</button>'
+const states = {
+  ready: ['Update ready', 'Bloodletter 0.0.2 is ready', notes, 'Install on Quit', 'Restart & Update', 'restart'],
+  dirty: ['Update ready', 'Bloodletter 0.0.2 is ready', 'One tab has unsaved changes.', 'Install on Quit', 'Review & Restart…', 'review'],
+  review: ['Update ready', 'Save changes to “After hours.md”?', 'You can cancel and keep editing.', 'Cancel', 'Save & Restart', 'restart'],
+  downloading: ['Downloading 64%', 'Downloading Bloodletter 0.0.2 · 64%', '<progress value="64" max="100" aria-label="Download progress"></progress>'],
+  manual: ['Update available', 'Bloodletter 0.0.2 is available', 'This copy can’t update in place.', 'Later', 'Download DMG…', 'download'],
+  error: ['Update failed', 'Couldn’t download the update', 'Check your connection and try again.', 'Later', 'Try Again', 'retry'],
+  later: ['Installs on quit', 'Bloodletter will update when you quit', notes, 'Close', 'Restart & Update', 'restart'],
+  deferred: ['Installs on quit', 'Bloodletter will update when you quit', 'One tab has unsaved changes.', 'Close', 'Review & Restart…', 'review'],
+  download: ['Update available', 'Download the disk image', 'Preview only. The app would open the release page.', '', 'Back', 'back'],
+  restart: ['Up to date', 'Bloodletter 0.0.2', 'Restart simulated. No files were changed.', '', 'Done', 'done']
+}
+function setup(section) {
+  section.append(document.querySelector('#document').content.cloneNode(true))
+  const pop = section.classList.contains('pop')
+  const find = selector => section.querySelector(selector)
+  const trigger = find('.trigger'), notice = find('.notice')
+  let state, timer, beforeReview
+  function show(open) {
+    notice.hidden = !open
+    trigger.hidden = (!pop && open) || state === 'restart'
+    trigger.setAttribute('aria-expanded', String(open))
+  }
+  function display(next, open = true) {
+    clearTimeout(timer)
+    if (next === 'review') beforeReview = state
+    state = next
+    const [label, title, sub, secondary, primary, action] = states[state]
+    find('.trigger span').textContent = label
+    find('strong').textContent = title
+    find('.sub').innerHTML = sub
+    find('.notes').hidden = true
+    find('.actions').innerHTML =
+      (secondary ? '<button data-action="dismiss">' + secondary + '</button>' : '') +
+      (primary ? '<button class="primary" data-action="' + action + '">' + primary + '</button>' : '')
+    show(open)
+  }
+  function dismiss() {
+    if (state === 'review') return display(beforeReview)
+    if (state === 'dirty') display('deferred', false)
+    else if (state === 'ready') display('later', false)
+    else show(false)
+    if (!trigger.hidden) trigger.focus()
+  }
+  section.addEventListener('click', event => {
+    const button = event.target.closest('button')
+    if (!button) {
+      if (pop && !notice.contains(event.target)) show(false)
+      return
+    }
+    switch (button.dataset.action) {
+      case 'toggle': show(notice.hidden); break
+      case 'notes':
+        find('.notes').hidden = !find('.notes').hidden
+        button.setAttribute('aria-expanded', String(!find('.notes').hidden))
+        break
+      case 'dismiss': dismiss(); break
+      case 'done': show(false); break
+      case 'back': display('manual'); break
+      case 'retry':
+        display('downloading')
+        timer = setTimeout(() => display('ready', !notice.hidden), 1600)
+        break
+      default: display(button.dataset.action)
+    }
+  })
+  section.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !notice.hidden) {
+      if (state === 'review') display(beforeReview)
+      else { show(false); trigger.focus() }
+    }
+  })
+  return () => display(stage.value)
+}
+const previews = Array.from(document.querySelectorAll('section'), setup)
+const reset = () => previews.forEach(render => render())
+stage.onchange = reset
+document.querySelector('#reset').onclick = reset
+reset()
+</script>
+</body>
+</html>

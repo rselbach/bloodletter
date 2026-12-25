@@ -17,8 +17,8 @@ open -a "${PWD}/Bloodletter.app" "${PWD}/examples/After hours.md"
 ```
 
 For development, run `blood run -- "examples/After hours.md"` or omit the file
-to start with a blank document. Run `make test` for the document, parser, and
-SQLite state tests.
+to start with a blank document. Run `make test` for the document, parser,
+SQLite state and update tests.
 
 ## Use
 
@@ -38,15 +38,30 @@ Documents are UTF-8. The reader escapes raw HTML and displays local images from
 the document folder and its subfolders. Remote images are blocked. Edit Markdown
 in the source pane to change task checkboxes.
 
+## Updates
+
+Stable releases check for updates ten seconds after launch and hourly while
+open. You can also choose **Bloodletter → Check for Updates…**. Click **Update
+ready** in the status bar to see release notes or restart. If you keep working,
+Bloodletter installs the verified update on the next normal quit. Canceling a
+save prompt cancels the restart or quit and leaves the update ready.
+
+The updater checks the signed feed, ZIP size and SHA-256, then verifies the
+app's identity, version, architecture, Developer ID and notarization before
+replacing the bundle. A read-only copy offers the DMG instead. Local builds
+and prereleases only check manually and never replace themselves.
+
 ## Release
 
-Push a tag such as `v0.1.0` to publish an Apple silicon DMG and its SHA-256
-checksum on GitHub Releases. A tag such as `v0.2.0-rc.1` creates a prerelease.
+Push a tag such as `v0.1.0` to publish an Apple silicon DMG, update ZIP and
+SHA-256 checksums on GitHub Releases. A tag such as `v0.2.0-rc.1` creates a prerelease.
 The app uses the numeric part of the tag as its version and the Actions run
 number as its build number.
 
 The [release workflow](.github/workflows/release.yml) tests and builds the app,
-signs the app and disk image with Developer ID, submits the DMG to Apple, and
-staples the notarization ticket. It mounts and verifies the image before
-publishing. The six Apple credentials referenced in the workflow belong in
-the GitHub `release` environment, restricted to `v*` tags.
+signs and notarizes the app and disk image, staples both and verifies the
+packaged copies. Stable tags also publish [update.json](https://rselbach.github.io/bloodletter/update.json)
+through GitHub Pages after checking the published downloads. Keep the Apple
+credentials and `SPARKLE_EDDSA_PRIVATE_KEY` in the tag-restricted `release`
+environment. The signing tool checks that the Ed25519 key matches the public
+key in `updates/Feed.swift`. Preserve increasing workflow run numbers across releases.

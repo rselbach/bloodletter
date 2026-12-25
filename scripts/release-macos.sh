@@ -78,11 +78,15 @@ notarize() {
     return 1
   fi
 
+  staple "${dmg}"
+}
+
+staple() {
   local delay
   for delay in 0 5 10 20 40; do
     sleep "${delay}"
-    if xcrun stapler staple "${dmg}"; then
-      xcrun stapler validate "${dmg}"
+    if xcrun stapler staple "$1"; then
+      xcrun stapler validate "$1"
       return
     fi
   done
@@ -110,14 +114,19 @@ verify_image() {
 main() {
   local app="${root}/Bloodletter.app"
   local plist="${app}/Contents/Info.plist"
+  local zip="${filename%.dmg}.zip"
   mkdir "${root}"
   ditto Bloodletter.app "${app}"
   ln -s /Applications "${root}/Applications"
   plutil -replace CFBundleShortVersionString -string "${bundle_version}" "${plist}"
   plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER}" "${plist}"
+  if [[ "${version}" != *-* ]]; then
+    plutil -insert BLRelease -bool true "${plist}"
+  fi
   lipo "${app}/Contents/MacOS/Bloodletter" -verify_arch arm64
 
   import_certificate
+  sign --options runtime "${app}/Contents/PlugIns/Updates.bundle"
   sign --options runtime "${app}"
   codesign --verify --deep --strict "${app}"
   hdiutil create -quiet -volname Bloodletter -srcfolder "${root}" \
@@ -129,8 +138,17 @@ main() {
 
   mkdir "${output}"
   mv "${dmg}" "${output}/"
+  # The DMG submission also notarizes the nested app. Staple its ticket
+  # separately so the ZIP can be installed and verified offline.
+  staple "${app}"
+  ditto -c -k --keepParent "${app}" "${output}/${zip}"
+  ditto -x -k "${output}/${zip}" "${staging}/check"
+  codesign --verify --deep --strict "${staging}/check/Bloodletter.app"
+  xcrun stapler validate "${staging}/check/Bloodletter.app"
+  spctl --assess --type execute "${staging}/check/Bloodletter.app"
   cd "${output}"
   shasum -a 256 "${filename}" > "${filename}.sha256"
+  shasum -a 256 "${zip}" > "${zip}.sha256"
 }
 
 main "$@"

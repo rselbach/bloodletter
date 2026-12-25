@@ -21,6 +21,7 @@ extern service Mac {
     fn mark(start: u64, length: u64, color: u32, bold: bool) = "bl_mark"
     fn heading(title: [u8], level: u64, start: u64) = "bl_heading"
     fn finish(stats: [u8], html: [u8]) = "bl_finish"
+    fn install_update(restart: bool) -> bool = "bl_install_update"
     fn stop() = "bl_stop"
 }
 
@@ -222,8 +223,8 @@ fn run(args: Vec<str>) -> u8 needs { Mac, std.sys.Fs, std.os.Libc } {
                 if !path.is_empty() { workspace.open(path) }
             }
             _ if action.starts_with("/") => workspace.open(action)
-            "quit" => {
-                if workspace.may_quit() { return 0 }
+            "quit" | "restart" => {
+                if workspace.may_quit() && Mac.install_update(action == "restart") { return 0 }
             }
             _ => workspace.command(id, action)
         }

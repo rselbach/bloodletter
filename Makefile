@@ -1,10 +1,17 @@
 contents := Bloodletter.app/Contents
+updates := $(contents)/PlugIns/Updates.bundle
+swift := xcrun swiftc -target arm64-apple-macosx$(shell plutil -extract LSMinimumSystemVersion raw Info.plist)
 
 .PHONY: app
 app:
 	mkdir -p $(contents)/MacOS $(contents)/Resources
 	blood build -o $(contents)/MacOS/Bloodletter
 	cp Info.plist $(contents)/
+	mkdir -p $(updates)/Contents/MacOS
+	cp updates/Info.plist $(updates)/Contents/
+	$(swift) -O -emit-library -import-objc-header updates/Updates.h updates/*.swift \
+	  -o $(updates)/Contents/MacOS/Updates
+	codesign --force --sign - $(updates)
 	@set -eu; \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$${tmp}"' EXIT; \
@@ -30,4 +37,6 @@ test:
 	  trap 'rm -rf "$${tmp}"' EXIT; \
 	  $(CC) -fobjc-arc -framework Foundation -lsqlite3 state.m state_tests.m \
 	    -o "$${tmp}/state_tests"; \
-	  "$${tmp}/state_tests" "$${tmp}/state.sqlite3"
+	  "$${tmp}/state_tests" "$${tmp}/state.sqlite3"; \
+	  $(swift) updates/Feed.swift updates/Installer.swift update_tests.swift -o "$${tmp}/update_tests"; \
+	  "$${tmp}/update_tests"
