@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bloodletter update notifications</title>
+<title>Blood Letter update notifications</title>
 <style>
 * {box-sizing:border-box}
 body {margin:0; color:var(--foreground, #292a2e); font:13px/1.4 -apple-system,BlinkMacSystemFont,sans-serif}
@@ -120,7 +120,7 @@ progress {display:block; width:150px; height:5px; margin-top:6px; accent-color:v
       </div>
       <div class="tools">Aa<svg viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.5M3 12h.5M3 19h.5" stroke-width="2.1"/></svg></div>
     </header>
-    <div class="notice" aria-label="Bloodletter update" role="region">
+    <div class="notice" aria-label="Blood Letter update" role="region">
       <div class="summary">
         <img class="appicon" src="../assets/light-icon.jpeg" alt="">
         <div><strong role="status"></strong><div class="sub"></div></div>
@@ -148,16 +148,16 @@ progress {display:block; width:150px; height:5px; margin-top:6px; accent-color:v
 const stage = document.querySelector('#stage')
 const notes = '<button data-action="notes" aria-expanded="false">What’s new</button>'
 const states = {
-  ready: ['Update ready', 'Bloodletter 0.0.2 is ready', notes, 'Install on Quit', 'Restart & Update', 'restart'],
-  dirty: ['Update ready', 'Bloodletter 0.0.2 is ready', 'One tab has unsaved changes.', 'Install on Quit', 'Review & Restart…', 'review'],
+  ready: ['Update ready', 'Blood Letter 0.0.2 is ready', notes, 'Install on Quit', 'Restart & Update', 'restart'],
+  dirty: ['Update ready', 'Blood Letter 0.0.2 is ready', 'One tab has unsaved changes.', 'Install on Quit', 'Review & Restart…', 'review'],
   review: ['Update ready', 'Save changes to “After hours.md”?', 'You can cancel and keep editing.', 'Cancel', 'Save & Restart', 'restart'],
-  downloading: ['Downloading 64%', 'Downloading Bloodletter 0.0.2 · 64%', '<progress value="64" max="100" aria-label="Download progress"></progress>'],
-  manual: ['Update available', 'Bloodletter 0.0.2 is available', 'This copy can’t update in place.', 'Later', 'Download DMG…', 'download'],
+  downloading: ['Downloading 64%', 'Downloading Blood Letter 0.0.2 · 64%', '<progress value="64" max="100" aria-label="Download progress"></progress>'],
+  manual: ['Update available', 'Blood Letter 0.0.2 is available', 'This copy can’t update in place.', 'Later', 'Download DMG…', 'download'],
   error: ['Update failed', 'Couldn’t download the update', 'Check your connection and try again.', 'Later', 'Try Again', 'retry'],
-  later: ['Installs on quit', 'Bloodletter will update when you quit', notes, 'Close', 'Restart & Update', 'restart'],
-  deferred: ['Installs on quit', 'Bloodletter will update when you quit', 'One tab has unsaved changes.', 'Close', 'Review & Restart…', 'review'],
+  later: ['Installs on quit', 'Blood Letter will update when you quit', notes, 'Close', 'Restart & Update', 'restart'],
+  deferred: ['Installs on quit', 'Blood Letter will update when you quit', 'One tab has unsaved changes.', 'Close', 'Review & Restart…', 'review'],
   download: ['Update available', 'Download the disk image', 'Preview only. The app would open the release page.', '', 'Back', 'back'],
-  restart: ['Up to date', 'Bloodletter 0.0.2', 'Restart simulated. No files were changed.', '', 'Done', 'done']
+  restart: ['Up to date', 'Blood Letter 0.0.2', 'Restart simulated. No files were changed.', '', 'Done', 'done']
 }
 function setup(section) {
   section.append(document.querySelector('#document').content.cloneNode(true))

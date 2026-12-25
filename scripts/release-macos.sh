@@ -9,7 +9,10 @@ set -euo pipefail
 
 readonly version="${GITHUB_REF_NAME#v}"
 readonly bundle_version="${version%%-*}"
+readonly bundle="Blood Letter.app"
+# Existing updaters require these exact asset names and ZIP root.
 readonly filename="Bloodletter-${version}-macos-arm64.dmg"
+readonly zip_bundle="Bloodletter.app"
 readonly output="${RUNNER_TEMP}/release"
 staging="$(mktemp -d "${RUNNER_TEMP}/bloodletter.XXXXXX")"
 readonly staging
@@ -94,7 +97,7 @@ staple() {
 }
 
 verify_image() {
-  local app="${mount}/Bloodletter.app"
+  local app="${mount}/${bundle}"
   local plist="${app}/Contents/Info.plist"
   hdiutil verify -quiet "${dmg}"
   spctl --assess --type open --context context:primary-signature "${dmg}"
@@ -112,11 +115,12 @@ verify_image() {
 }
 
 main() {
-  local app="${root}/Bloodletter.app"
+  local app="${root}/${bundle}"
+  local checked="${staging}/check/${zip_bundle}"
   local plist="${app}/Contents/Info.plist"
   local zip="${filename%.dmg}.zip"
   mkdir "${root}"
-  ditto Bloodletter.app "${app}"
+  ditto "${bundle}" "${app}"
   ln -s /Applications "${root}/Applications"
   plutil -replace CFBundleShortVersionString -string "${bundle_version}" "${plist}"
   plutil -replace CFBundleVersion -string "${GITHUB_RUN_NUMBER}" "${plist}"
@@ -129,7 +133,7 @@ main() {
   sign --options runtime "${app}/Contents/PlugIns/Updates.bundle"
   sign --options runtime "${app}"
   codesign --verify --deep --strict "${app}"
-  hdiutil create -quiet -volname Bloodletter -srcfolder "${root}" \
+  hdiutil create -quiet -volname "Blood Letter" -srcfolder "${root}" \
     -format ULFO "${dmg}"
   sign "${dmg}"
   codesign --verify --strict "${dmg}"
@@ -141,11 +145,12 @@ main() {
   # The DMG submission also notarizes the nested app. Staple its ticket
   # separately so the ZIP can be installed and verified offline.
   staple "${app}"
-  ditto -c -k --keepParent "${app}" "${output}/${zip}"
+  mv "${app}" "${staging}/${zip_bundle}"
+  ditto -c -k --keepParent "${staging}/${zip_bundle}" "${output}/${zip}"
   ditto -x -k "${output}/${zip}" "${staging}/check"
-  codesign --verify --deep --strict "${staging}/check/Bloodletter.app"
-  xcrun stapler validate "${staging}/check/Bloodletter.app"
-  spctl --assess --type execute "${staging}/check/Bloodletter.app"
+  codesign --verify --deep --strict "${checked}"
+  xcrun stapler validate "${checked}"
+  spctl --assess --type execute "${checked}"
   cd "${output}"
   shasum -a 256 "${filename}" > "${filename}.sha256"
   shasum -a 256 "${zip}" > "${zip}.sha256"

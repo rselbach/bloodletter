@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-// TableBricks schema 1, with a separate signing context for Bloodletter.
+// TableBricks schema 1, with a separate signing context for Blood Letter.
 struct Feed: Codable {
     static let url = URL(string: "https://rselbach.github.io/bloodletter/update.json")!
     static let key = Data(base64Encoded: "2obyIySbPw8xSuXQwzSw2sCbOixUww08jk95se82unc=")!

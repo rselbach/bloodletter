@@ -1,4 +1,4 @@
-# Bloodletter
+# Blood Letter
 
 A Markdown editor and reader for macOS with native tabs and windows. Blood owns the documents,
 commands, atomic saves, syntax marks, outline, and GitHub-flavored Markdown
@@ -13,7 +13,7 @@ later. From this directory, build the locally signed app and open the sample.
 ```sh
 blood pkg fetch
 make
-open -a "${PWD}/Bloodletter.app" "${PWD}/examples/After hours.md"
+open -a "${PWD}/Blood Letter.app" "${PWD}/examples/After hours.md"
 ```
 
 For development, run `blood run -- "examples/After hours.md"` or omit the file
@@ -29,7 +29,7 @@ SQLite state and update tests.
 - Press ⌘S to save, ⇧⌘S to save under a new name, or ⌘W to close the current tab.
 - Use Aa to change text size. Press ⌘0 to reset it.
 
-Files open in Read by default. When you reopen a file, Bloodletter restores its
+Files open in Read by default. When you reopen a file, Blood Letter restores its
 last mode, cursor or selection, and scroll positions in both panes.
 It stores this information automatically by file path in
 `~/Library/Application Support/Bloodletter/state.sqlite3`.
@@ -41,9 +41,9 @@ in the source pane to change task checkboxes.
 ## Updates
 
 Stable releases check for updates ten seconds after launch and hourly while
-open. You can also choose **Bloodletter → Check for Updates…**. Click **Update
+open. You can also choose **Blood Letter → Check for Updates…**. Click **Update
 ready** in the status bar to see release notes or restart. If you keep working,
-Bloodletter installs the verified update on the next normal quit. Canceling a
+Blood Letter installs the verified update on the next normal quit. Canceling a
 save prompt cancels the restart or quit and leaves the update ready.
 
 The updater checks the signed feed, ZIP size and SHA-256, then verifies the

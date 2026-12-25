@@ -53,7 +53,7 @@ final class Updates: NSObject, BLUpdates {
     private func update(_ button: NSButton) {
         button.isHidden = badge.isEmpty
         button.title = badge
-        button.toolTip = "Bloodletter updates"
+        button.toolTip = "Blood Letter updates"
         button.frame = NSRect(x: 84, y: 4, width: 148, height: 23)
         button.alignment = .left
     }
@@ -161,7 +161,7 @@ final class Updates: NSObject, BLUpdates {
         case .ready, .manual:
             guard let release else { return }
             let ready = staged != nil
-            title.stringValue = "Bloodletter \(release.version) is " + (ready ? "ready" : "available")
+            title.stringValue = "Blood Letter \(release.version) is " + (ready ? "ready" : "available")
             if ready {
                 let dirty = NSApp.windows.contains { $0.isDocumentEdited }
                 message.stringValue = dirty ? "Review unsaved changes before restarting." :
@@ -178,10 +178,10 @@ final class Updates: NSObject, BLUpdates {
             notes.contentTintColor = accent
             labels.addArrangedSubview(notes)
         case .failed:
-            message.stringValue = "Bloodletter couldn’t complete the update. Your copy is unchanged."
+            message.stringValue = "Blood Letter couldn’t complete the update. Your copy is unchanged."
             action("Try Again", #selector(check(_:)), primary: true)
         case .downloading(let percent):
-            message.stringValue = "Bloodletter \(release?.version ?? "")"
+            message.stringValue = "Blood Letter \(release?.version ?? "")"
             let progress = NSProgressIndicator()
             progress.isIndeterminate = false
             progress.doubleValue = Double(percent)
@@ -190,10 +190,10 @@ final class Updates: NSObject, BLUpdates {
         case .incompatible:
             message.stringValue = "This update requires a newer version of macOS."
         case .current:
-            message.stringValue = "You have the latest version of Bloodletter."
+            message.stringValue = "You have the latest version of Blood Letter."
             action("Done", #selector(done))
         case .checking, .idle:
-            message.stringValue = "Looking for a new version of Bloodletter."
+            message.stringValue = "Looking for a new version of Blood Letter."
         }
         if !row.arrangedSubviews.isEmpty {
             body.setCustomSpacing(12, after: body.arrangedSubviews.last!)

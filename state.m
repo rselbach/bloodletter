@@ -31,7 +31,7 @@ static NSUInteger boundary(NSString *text, NSUInteger index) {
         "editor_y REAL NOT NULL, reader_y REAL NOT NULL)";
     if (!url || sqlite3_open(url.fileSystemRepresentation, &_db) != SQLITE_OK ||
         sqlite3_exec(_db, schema, NULL, NULL, NULL) != SQLITE_OK) {
-        NSLog(@"Bloodletter couldn't open view state: %s", _db ? sqlite3_errmsg(_db) : "no database");
+        NSLog(@"Blood Letter couldn't open view state: %s", _db ? sqlite3_errmsg(_db) : "no database");
         sqlite3_close(_db);
         _db = NULL;
     }
@@ -65,7 +65,7 @@ static NSUInteger boundary(NSString *text, NSUInteger index) {
         _state.editorY = MAX(0, sqlite3_column_double(stmt, 3));
         _state.readerY = MAX(0, sqlite3_column_double(stmt, 4));
     } else if (rc != SQLITE_DONE) {
-        NSLog(@"Bloodletter couldn't read view state: %s", sqlite3_errmsg(_db));
+        NSLog(@"Blood Letter couldn't read view state: %s", sqlite3_errmsg(_db));
     }
     sqlite3_finalize(stmt);
     return _state;
@@ -115,7 +115,7 @@ static NSUInteger boundary(NSString *text, NSUInteger index) {
         sqlite3_step(stmt) == SQLITE_DONE) {
         _pending = NO;
     } else {
-        NSLog(@"Bloodletter couldn't save view state: %s", sqlite3_errmsg(_db));
+        NSLog(@"Blood Letter couldn't save view state: %s", sqlite3_errmsg(_db));
     }
     sqlite3_finalize(stmt);
 }

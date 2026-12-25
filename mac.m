@@ -185,7 +185,7 @@ static Host *frontHost(void) {
     [credits addAttribute:NSLinkAttributeName value:[repo URLByAppendingPathComponent:@"releases"]
                     range:[credits.string rangeOfString:@"Release Notes"]];
     [NSApp orderFrontStandardAboutPanelWithOptions:@{
-        NSAboutPanelOptionApplicationName:@"Bloodletter", NSAboutPanelOptionCredits:credits
+        NSAboutPanelOptionApplicationName:@"Blood Letter", NSAboutPanelOptionCredits:credits
     }];
 }
 - (void)checkUpdates:(NSMenuItem *)sender {
@@ -341,16 +341,16 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
 
 static void installMenus(void) {
     NSApp.mainMenu = [NSMenu new];
-    NSMenu *application = menu(@"Bloodletter");
-    NSMenuItem *about = [application addItemWithTitle:@"About Bloodletter" action:@selector(showAbout:) keyEquivalent:@""];
+    NSMenu *application = menu(@"Blood Letter");
+    NSMenuItem *about = [application addItemWithTitle:@"About Blood Letter" action:@selector(showAbout:) keyEquivalent:@""];
     about.target = controller;
     if (controller.updates) {
         NSMenuItem *check = [application addItemWithTitle:@"Check for Updates…" action:@selector(checkUpdates:) keyEquivalent:@""];
         check.target = controller;
     }
     [application addItem:NSMenuItem.separatorItem];
-    [application addItemWithTitle:@"Hide Bloodletter" action:@selector(hide:) keyEquivalent:@"h"];
-    command(application,@"Quit Bloodletter",@"q",@"quit");
+    [application addItemWithTitle:@"Hide Blood Letter" action:@selector(hide:) keyEquivalent:@"h"];
+    command(application,@"Quit Blood Letter",@"q",@"quit");
     NSMenu *file = menu(@"File");
     command(file,@"New Tab",@"t",@"new");
     NSMenuItem *alternate = command(file,@"New",@"n",@"new");
@@ -698,7 +698,7 @@ void bl_choose(bool save, const uint8_t *name, size_t n) {
         for (Host *host in controller.hosts.allValues) {
             if (host == current || ![host.window.representedURL.path isEqual:dest]) continue;
             NSAlert *alert = [NSAlert new];
-            alert.messageText = @"This file is already open in Bloodletter. Choose another name.";
+            alert.messageText = @"This file is already open in Blood Letter. Choose another name.";
             [alert runModal];
             respond(@"");
             return;

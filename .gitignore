@@ -8,5 +8,6 @@
 *.obj
 /bloodletter
 /Bloodletter.app/
+/Blood Letter.app/
 
 .DS_Store

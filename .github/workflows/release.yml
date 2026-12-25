@@ -48,7 +48,7 @@ jobs:
           tar -xzf blood.tar.gz -C blood
           echo "${RUNNER_TEMP}/blood" >> "${GITHUB_PATH}"
 
-      - name: Test and build Bloodletter
+      - name: Test and build Blood Letter
         id: build
         run: |
           MACOSX_DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw Info.plist)"

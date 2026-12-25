@@ -12,7 +12,7 @@ private func rejects(_ operation: () throws -> Void) {
         let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: root) }
-        let installed = root.appendingPathComponent("Greendale.app")
+        let installed = root.appendingPathComponent("Blood Letter.app")
         let next = root.appendingPathComponent("Bloodletter.app")
         let archive = root.appendingPathComponent("update.zip")
         let version = "0.0.2"

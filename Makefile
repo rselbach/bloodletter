@@ -1,17 +1,18 @@
-contents := Bloodletter.app/Contents
+bundle := Blood Letter.app
+contents := $(bundle)/Contents
 updates := $(contents)/PlugIns/Updates.bundle
 swift := xcrun swiftc -target arm64-apple-macosx$(shell plutil -extract LSMinimumSystemVersion raw Info.plist)
 
 .PHONY: app
 app:
-	mkdir -p $(contents)/MacOS $(contents)/Resources
-	blood build -o $(contents)/MacOS/Bloodletter
-	cp Info.plist $(contents)/
-	mkdir -p $(updates)/Contents/MacOS
-	cp updates/Info.plist $(updates)/Contents/
+	mkdir -p "$(contents)/MacOS" "$(contents)/Resources/en.lproj" "$(updates)/Contents/MacOS"
+	blood build -o "$(contents)/MacOS/Bloodletter"
+	cp Info.plist "$(contents)/"
+	cp assets/InfoPlist.strings "$(contents)/Resources/en.lproj/"
+	cp updates/Info.plist "$(updates)/Contents/"
 	$(swift) -O -emit-library -import-objc-header updates/Updates.h updates/*.swift \
-	  -o $(updates)/Contents/MacOS/Updates
-	codesign --force --sign - $(updates)
+	  -o "$(updates)/Contents/MacOS/Updates"
+	codesign --force --sign - "$(updates)"
 	@set -eu; \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$${tmp}"' EXIT; \
@@ -26,8 +27,8 @@ app:
 	    --platform macosx --target-device mac --output-format human-readable-text \
 	    --minimum-deployment-target "$$(plutil -extract LSMinimumSystemVersion raw Info.plist)" \
 	    --output-partial-info-plist "$${tmp}/icons.plist"; \
-	  /usr/libexec/PlistBuddy -c "Merge '$${tmp}/icons.plist'" $(contents)/Info.plist
-	codesign --force --sign - Bloodletter.app
+	  /usr/libexec/PlistBuddy -c "Merge '$${tmp}/icons.plist'" "$(contents)/Info.plist"
+	codesign --force --sign - "$(bundle)"
 
 .PHONY: test
 test:
