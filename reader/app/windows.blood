@@ -1,0 +1,226 @@
+namespace reader
+
+@derive(Copy)
+enum WindowAction { None, New, Detach, Merge, Quit }
+
+struct Workspace {
+    frames: Vec<Frame>
+    active: u64 = 0
+    drafts: u64 = 0
+    quitting: bool = false
+}
+
+// Blood derives the Wayland app ID from the initial title. Set the
+// document-specific title after opening so all windows share that ID.
+fn open_window() -> Option<ui.Window> needs { ui.WindowHost } {
+    let win = ui.Window.open(960.0, 820.0, "Blood Letter", .Light, .Standard {})
+    if !win.is_open() { return .None }
+    register_fonts(mut win)
+    .Some(move win)
+}
+
+fn Frame.issue(mut f: Frame, prompt: Prompt) {
+    f.a.prompt = prompt
+    f.scene.invalidate()
+}
+
+fn Frame.detach(mut f: Frame) -> Option<Tab> needs { ui.WindowHost, std.os.Libc } {
+    if f.a.tabs.len() < 2 { return .None }
+    f.a.checkpoint(true)
+    let index = f.a.index
+    let tab = f.a.tabs.try_remove(index)?
+    tab.editor.dragging = false
+    f.a.activate(std.num.min(index, f.a.tabs.len() - 1), mut f.win, mut f.scene)
+    .Some(move tab)
+}
+
+fn Workspace.spawn(mut ws: Workspace, i: u64, detach: bool) needs { ui.WindowHost, std.os.Libc } {
+    if detach && ws.frames[i].a.tabs.len() < 2 { return }
+    // Acquire the new surface before taking ownership of any unsaved text.
+    let .Some(win) = open_window() else { ws.frames[i].issue(.WindowFailed); return }
+    let tabs: Vec<Tab> = []
+    if detach {
+        let .Some(tab) = ws.frames[i].detach() else { win.close(); return }
+        tabs.push(move tab)
+    } else {
+        ws.drafts += 1
+        tabs.push(Tab.document("", "", ws.drafts))
+    }
+    let frame = Frame.new(move win, move tabs, ws.frames[i].a.state_dir)
+    ws.active = ws.frames.len()
+    ws.frames.push(move frame)
+}
+
+fn Workspace.merge(mut ws: Workspace, i: u64) needs { ui.WindowHost, std.os.Libc } {
+    let .Some(target) = ws.frames.try_remove(i) else { return }
+    while !ws.frames.is_empty() {
+        let .Some(other) = ws.frames.try_remove(0) else { break }
+        other.a.checkpoint(true)
+        other.a.tabs[other.a.index].editor.dragging = false
+        other.close()
+        target.a.tabs.append_move(move other.a.tabs)
+    }
+    if target.a.tab().mode != .Read { target.a.resize_source(target.win, target.scene) }
+    target.scene.invalidate()
+    ws.frames.push(move target)
+    ws.active = 0
+}
+
+// Discard stays provisional across windows too. No window is destroyed
+// until every dirty document has been reviewed.
+fn Workspace.quit_all(mut ws: Workspace) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    ws.quitting = true
+    for f in mut ws.frames {
+        f.a.request_quit()
+        f.advance()
+    }
+}
+
+fn Workspace.cancel_quit(mut ws: Workspace) needs { Portal } {
+    ws.quitting = false
+    Portal.cancel()
+    for f in mut ws.frames {
+        f.a.quit = false
+        f.a.cancel()
+        f.scene.invalidate()
+    }
+}
+
+fn Workspace.busy(ws: Workspace) -> bool {
+    ws.frames.any { f => !(f.a.prompt is .None | .Files) }
+}
+
+fn Workspace.owner(ws: Workspace, path: str) -> Option<u64> {
+    ws.frames.find_index { f => open_index(f.a.tabs, path).is_some() || f.a.destination == path }
+}
+
+fn Frame.choose(mut f: Frame, chooser: Chooser, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    f.a.selected(chooser, paths, mut f.win, mut f.scene)
+    f.advance()
+}
+
+fn Workspace.open_files(mut ws: Workspace, i: u64, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    ws.frames[i].a.cancel()
+    ws.frames[i].scene.invalidate()
+    let local: Vec<str> = []
+    let first: Option<u64> = .None
+    let blocked = false
+    for name in paths.split("\0") {
+        let path = std.sys.Fs.resolve(name) ?? name.clone()
+        let owner = ws.owner(path) ?? i
+        if owner == i { local.push(move path) }
+        else if ws.frames[owner].a.prompt is .None | .Files {
+            if first.is_none() { ws.frames[owner].choose(.Open, path) }
+        } else { blocked = true; continue }
+        if first.is_none() { first = .Some(owner) }
+    }
+    if !local.is_empty() { ws.frames[i].choose(.Open, std.text.join(local, "\0")) }
+    if blocked { ws.frames[i].issue(.Busy) }
+    ws.active = first ?? i
+}
+
+fn Workspace.dialog(mut ws: Workspace, i: u64) needs { Desktop, Portal, ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    if !(ws.frames[i].a.prompt is .Choose(_) | .Waiting(_)) { return }
+    let busy = ws.frames.any { f => f.a.prompt is .Waiting(_) }
+    let .Some(paths) = ws.frames[i].poll_dialog(busy) else { return }
+    if ws.frames[i].a.prompt is .Waiting(.Open) {
+        ws.open_files(i, paths)
+        if ws.active != i { ws.frames[ws.active].present_window() }
+    } else { ws.save_as(i, paths) }
+}
+
+fn Workspace.save_as(mut ws: Workspace, i: u64, paths: str)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    let path = std.sys.Fs.resolve(paths) ?? { ws.frames[i].issue(.Failed); return }
+    if ws.owner(path) is .Some(owner) && owner != i { ws.frames[i].issue(.AlreadyOpen); return }
+    ws.frames[i].choose(.Save, path)
+}
+
+fn Frame.poll_dialog(mut f: Frame, busy: bool) -> Option<str> needs { Portal } {
+    f.a.dialog(mut f.scene, busy)
+}
+
+fn Frame.step(mut f: Frame, mut events: buf<ui.engine.HostEvent>, wait: u64)
+    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    f.cache.focused = false
+    tick(mut f.a, mut f.win, mut f.scene, mut f.cache, mut events, wait)
+}
+
+extern service Desktop {
+    fn start(paths: [u8]) -> i32 = "bl_desktop_start";
+    fn poll() -> i64 = "bl_desktop_poll";
+    fn read(mut paths: [u8]) = "bl_desktop_read";
+    fn activate(title: [u8]) = "bl_desktop_activate";
+    fn stop() = "bl_desktop_stop";
+}
+
+fn Workspace.launch(mut ws: Workspace) needs { Desktop, ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    let size = Desktop.poll()
+    if size < 0 || ws.quitting || ws.busy() { return }
+    let n = size.to_u64()
+    let buf = std.buf.filled<u8>(n, 0)
+    let out = std.buf.slice_mut<u8>(mut buf, 0, n)
+    Desktop.read(mut out)
+    if n > 0 { ws.open_files(ws.active, utf8(out)) }
+    ws.frames[ws.active].present_window()
+}
+
+fn Frame.present_window(mut f: Frame) needs { Desktop, ui.WindowHost } {
+    f.win.set_visible(true)
+    Desktop.activate(f.cache.title)
+}
+
+fn run(move tabs: Vec<Tab>, move dir: str) -> u8
+    needs { Desktop, Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    let .Some(win) = open_window() else {
+        std.sys.Stdio.eprintln("Blood Letter couldn't open a window. Check the display and Vulkan driver.")
+        return 2
+    }
+    defer Portal.cancel()
+    let drafts: u64 = if tabs[0].path.is_empty() { 1 } else { 0 }
+    let ws = Workspace { frames: [Frame.new(move win, move tabs, dir)], drafts }
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    while !ws.frames.is_empty() {
+        ws.launch()
+        let wait: u64 = 16
+        for i in 0..ws.frames.len() {
+            ws.dialog(i)
+            if ws.frames[i].a.quit {
+                if !ws.quitting { continue }
+                // Keep approved windows responsive until every window agrees.
+                if !(ws.frames[i].a.prompt is .Reviewing) { ws.frames[i].issue(.Reviewing) }
+            } else if ws.quitting && ws.frames[i].a.next is .Stay { ws.cancel_quit(); break }
+            ws.frames[i].a.drafts = ws.drafts
+            ws.frames[i].a.multiple = ws.frames.len() > 1
+            ws.frames[i].step(mut events, wait)
+            wait = 0
+            ws.drafts = ws.frames[i].a.drafts
+            if ws.frames[i].cache.focused { ws.active = i }
+            if ws.quitting {
+                if !ws.frames[i].a.quit && ws.frames[i].a.next is .Stay { ws.cancel_quit(); break }
+                continue
+            }
+            let action = ws.frames[i].a.action
+            ws.frames[i].a.action = .None
+            if action is .None { continue }
+            if (action is .Merge | .Quit) && ws.busy() { ws.frames[i].issue(.Busy); break }
+            match action {
+                .New | .Detach => ws.spawn(i, action is .Detach)
+                .Merge => ws.merge(i)
+                .Quit => ws.quit_all()
+                .None => {}
+            }
+            break
+        }
+        if ws.quitting && (ws.frames.any { f => !f.a.quit }) { continue }
+        let i = ws.frames.len()
+        while i > 0 {
+            i -= 1
+            if !ws.frames[i].a.quit { continue }
+            ws.frames[i].close()
+            let _ = ws.frames.try_remove(i)
+            if ws.active > i || ws.active >= ws.frames.len() { ws.active = if ws.active > 0 { ws.active - 1 } else { 0 } }
+        }
+    }
+    0
+}

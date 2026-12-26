@@ -1,0 +1,156 @@
+namespace reader
+
+extern service Portal {
+    fn begin(save: i32, path: [u8]) -> i32 = "bl_portal_begin";
+    fn poll() -> i32 = "bl_portal_poll";
+    fn read(mut paths: [u8]) = "bl_portal_read";
+    fn cancel() = "bl_portal_cancel";
+}
+
+@derive(Copy)
+enum Next { Stay, New, Select(u64), Close(u64), Remove, Quit(u64) }
+
+@derive(Copy)
+enum Chooser { Open, Save }
+
+@derive(Copy)
+enum Prompt { None, Files, Windows, Reviewing, Close, Conflict, ReplaceFile, Failed, OpenFailed, AlreadyOpen, WindowFailed, Busy, Unavailable, Choose(Chooser), Waiting(Chooser) }
+
+fn Reader.cancel(mut a: Reader) {
+    a.prompt = .None
+    a.next = .Stay
+    a.destination = ""
+    a.save_requested = false
+}
+
+fn read_document(path: str) -> Option<str> needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? { return .None }
+    if info.kind != .File { return .None }
+    let text = std.sys.Fs.read_text(path) ?? { return .None }
+    if text.contains("\0") { return .None }
+    .Some(move text)
+}
+
+// A Save As destination becomes the document's identity only after a
+// successful write. Preserve the pending close or quit through confirmation.
+fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    a.save_requested = false
+    if path.is_empty() { a.prompt = .Choose(.Save); return }
+    if !(a.prompt is .Conflict | .ReplaceFile) {
+        if path != a.tab().path {
+            if std.sys.Fs.exists(path) ?? true {
+                let info = std.sys.Fs.stat(path) ?? { a.prompt = .Failed; return }
+                if info.kind != .File { a.prompt = .Failed; return }
+                a.destination = path.clone()
+                a.prompt = .ReplaceFile
+                return
+            }
+        } else {
+            let disk = read_document(path) ?? {
+                a.prompt = if std.sys.Fs.exists(path) ?? true { .Failed } else { .Conflict }
+                return
+            }
+            if disk != a.tab().editor.saved && disk != a.tab().editor.doc.text() {
+                a.prompt = .Conflict
+                return
+            }
+        }
+    }
+    std.os.save_atomic(path, a.tab().editor.doc.text()) catch {
+        std.os.Errno { .. } => { a.prompt = .Failed; return }
+    }
+    if a.tab().path != path {
+        a.checkpoint(true)
+        a.tabs[a.index].previous = .None
+        a.clear_images(mut win)
+    }
+    a.tabs[a.index].path = path.clone()
+    a.destination = ""
+    a.tabs[a.index].editor.saved = a.tab().editor.doc.to_str()
+    a.checkpoint(true)
+    a.prompt = .None
+}
+
+fn open_document(mut tabs: Vec<Tab>, name: str) -> Option<u64> needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(name) ?? { return .None }
+    if open_index(tabs, path) is .Some(i) { return .Some(i) }
+    let text = read_document(path)?
+    tabs.push(Tab.document(path, text))
+    .Some(tabs.len() - 1)
+}
+
+fn Reader.selected(mut a: Reader, chooser: Chooser, selection: str, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    if chooser is .Save {
+        let path = std.sys.Fs.resolve(selection) ?? { a.prompt = .Failed; return }
+        if open_index(a.tabs, path) is .Some(i) {
+            if i != a.index { a.prompt = .AlreadyOpen; return }
+        }
+        a.save(path, mut win)
+        return
+    }
+    a.checkpoint(true)
+    a.cancel()
+    let target: Option<u64> = .None
+    let failed = false
+    for name in selection.split("\0") {
+        let count = a.tabs.len()
+        let .Some(i) = open_document(mut a.tabs, name) else { failed = true; continue }
+        if i == count {
+            a.tabs[i].zoom = a.tab().zoom
+            a.tabs[i].outline = a.tab().outline
+            a.tabs[i].resume(a.state_dir)
+        }
+        if target.is_none() { target = .Some(i) }
+    }
+    if target is .Some(i) {
+        a.select(i, mut win, mut scene)
+        if a.tab().mode != .Read { a.resize_source(win, scene) }
+    }
+    if failed { a.prompt = .OpenFailed }
+}
+
+fn Reader.advance(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    if a.save_requested {
+        let target = if a.prompt is .ReplaceFile { a.destination.clone() } else { a.tab().path.clone() }
+        a.save(target, mut win)
+    }
+    if !(a.prompt is .None) { return }
+    if !(a.next is .Stay) { a.checkpoint(true) }
+    let next = a.next
+    a.next = .Stay
+    match next {
+        .Stay => {}
+        .New => {
+            a.drafts += 1
+            a.add(Tab.document("", "", a.drafts), mut win, mut scene)
+        }
+        .Select(i) => a.select(i, mut win, mut scene)
+        .Close(i) => a.close_tab(i, mut win, mut scene)
+        .Remove => a.remove_tab(a.index, mut win, mut scene)
+        .Quit(left) => a.review(left, mut win, mut scene)
+    }
+}
+
+fn Reader.dialog(mut a: Reader, mut scene: ui.Scene<Msg>, busy: bool) -> Option<str> needs { Portal } {
+    if a.prompt is .Waiting(_) {
+        let n = Portal.poll()
+        if n == 0 { return .None }
+        scene.invalidate()
+        if n == -1 { a.cancel() }
+        else if n < 0 { a.prompt = .Unavailable }
+        else {
+            let buf = std.buf.filled<u8>(n.to_u64(), 0)
+            let out = std.buf.slice_mut<u8>(mut buf, 0, n.to_u64())
+            Portal.read(mut out)
+            return .Some(utf8(out))
+        }
+    }
+    if a.prompt is .Choose(chooser) && !busy {
+        if Portal.begin(if chooser is .Save { 1 } else { 0 }, a.tab().path) == 0 { a.prompt = .Unavailable }
+        else { a.prompt = .Waiting(chooser) }
+        scene.invalidate()
+    }
+    .None
+}

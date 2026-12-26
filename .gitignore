@@ -7,6 +7,8 @@
 *.o
 *.obj
 /bloodletter
+/bloodletter-linux-*.tar.gz
+/reader/pkg/
 /Bloodletter.app/
 /Blood Letter.app/
 

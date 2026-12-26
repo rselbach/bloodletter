@@ -1,0 +1,21 @@
+#!/bin/sh
+# Blood's Linux UI emits ELF library records with inline assembly. Blood 0.0.23
+# permits that in workspace members but rejects it in external packages.
+set -eu
+commit=f3fc22cb0beab5bef698feaf274a7d472deb61af
+digest=c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9
+if [ -e reader/pkg ]; then
+  echo "reader/pkg already exists. Remove the old dependency tree first." >&2
+  exit 1
+fi
+tmp=$(mktemp -d reader/.deps.XXXXXXXX)
+trap 'rm -rf "${tmp}"' EXIT
+curl -fsSL --retry 3 -o "${tmp}/blood.tar.gz" \
+  "https://codeload.github.com/anomalyco/blood/tar.gz/${commit}"
+echo "${digest}  ${tmp}/blood.tar.gz" | sha256sum -c -
+set --
+for pkg in abi ansi color html image md svg xml verify ui; do
+  set -- "$@" "blood-${commit}/pkg/${pkg}"
+done
+tar -xzf "${tmp}/blood.tar.gz" -C "${tmp}" --strip-components=1 "$@"
+mv "${tmp}/pkg" reader/pkg

@@ -1,0 +1,213 @@
+namespace reader
+
+// md's slices expire at the end of each callback. Keep only visible text,
+// presentation and destinations, never the parser's temporary buffers.
+@derive(Copy, Eq)
+struct Emphasis {
+    bold: u64 = 0
+    italic: u64 = 0
+    strike: u64 = 0
+    code: bool = false
+}
+
+struct Run {
+    text: str
+    style: Emphasis = Emphasis {}
+    link: str = ""
+    image_path: str = ""
+}
+
+struct Cell {
+    runs: Vec<Run> = []
+    align: md.Align = .None
+}
+
+@derive(Copy)
+enum Kind { Paragraph, Heading(u64), Code, Rule, TableRow(bool) }
+
+struct Block {
+    kind: Kind = .Paragraph
+    depth: u64 = 0
+    quote: bool = false
+    marker: str = ""
+    task: md.TaskState = .None
+    cells: Vec<Cell> = []
+}
+
+struct Heading {
+    block: u64
+    offset: u64
+    level: u64
+    label: str
+}
+
+priv fn heading_label(cell: Cell) -> str {
+    let label = ""
+    for run in cell.runs { label.push(run.text) }
+    let title = std.text.join(std.text.split_whitespace(label), " ")
+    if title.is_empty() { "Untitled" } else { move title }
+}
+
+struct Article {
+    ink: Vec<Ink> = []
+    blocks: Vec<Block> = []
+    headings: Vec<Heading> = []
+}
+
+fn utf8(bytes: [u8]) -> str { std.text.from_utf8_slice(bytes) ?? "" }
+
+struct InlineState {
+    cell: Cell = Cell {}
+    style: Emphasis = Emphasis {}
+    link: str = ""
+    images: u64 = 0
+}
+
+fn InlineState.append(mut s: InlineState, text: str, code: bool) {
+    let n = s.cell.runs.len()
+    if s.images > 0 {
+        s.cell.runs[n - 1].text.push(text)
+        return
+    }
+    let style = Emphasis { code, ..s.style }
+    if n > 0 && s.cell.runs[n - 1].style == style && s.cell.runs[n - 1].link == s.link
+        && s.cell.runs[n - 1].image_path.is_empty() {
+        s.cell.runs[n - 1].text.push(text)
+    } else {
+        s.cell.runs.push(Run { text: text.clone(), style, link: s.link.clone() })
+    }
+}
+
+fn InlineState.accept(mut s: InlineState, event: md.Inline) {
+    match event {
+        .Text { text } => s.append(utf8(text), false)
+        .Html { text } => s.append(utf8(text), false)
+        .Code { text } => s.append(utf8(text), true)
+        .Break { kind } => s.append(if kind is .Hard { "\n" } else { " " }, false)
+        .Open { tag } => match tag {
+            .Em => s.style.italic += 1
+            .Strong => s.style.bold += 1
+            .Del => s.style.strike += 1
+        }
+        .Close { tag } => match tag {
+            .Em => s.style.italic -= 1
+            .Strong => s.style.bold -= 1
+            .Del => s.style.strike -= 1
+        }
+        .Link { dest, safe, .. } => if safe && s.images == 0 { s.link = utf8(dest) }
+        .EndLink => if s.images == 0 { s.link = "" }
+        .Autolink { text, kind, safe } => {
+            let label = utf8(text)
+            if safe && s.images == 0 {
+                s.link = match kind {
+                    .Email => "mailto:$label"
+                    .Www => "https://$label"
+                    _ => label.clone()
+                }
+            }
+            s.append(label, false)
+            if s.images == 0 { s.link = "" }
+        }
+        .Image { dest, .. } => {
+            if s.images == 0 {
+                s.cell.runs.push(Run { text: "", image_path: utf8(dest), link: s.link.clone() })
+            }
+            s.images += 1
+        }
+        .EndImage => s.images -= 1
+    }
+}
+
+fn inline_cell(mut parser: md.Inlines, text: [u8], table: bool) -> Cell {
+    let s = InlineState {}
+    if table {
+        parser.parse_cell(text) { event => s.accept(event) }
+    } else {
+        parser.parse(text) { event => s.accept(event) }
+    }
+    move s.cell
+}
+
+fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [md.TableColumn],
+    body: u64, depth: u64, quote: bool) {
+    let header = Block { kind: .TableRow(true), depth, quote }
+    for col in columns {
+        let cell = inline_cell(mut parser, col.cell.slice(text), true)
+        cell.align = col.align
+        header.cells.push(move cell)
+    }
+    a.blocks.push(move header)
+    let pos = body
+    let spans: Vec<md.Span> = []
+    while pos < text.len {
+        let end = std.bytes.find_byte(text, pos, text.len, 10)
+        let row = text[pos..end]
+        spans.clear()
+        md.split_table_row(row, mut spans)
+        let block = Block { kind: .TableRow(false), depth, quote }
+        for i in 0..columns.len {
+            let cell = if i < spans.len() { inline_cell(mut parser, spans[i].slice(row), true) } else { Cell {} }
+            cell.align = columns[i].align
+            block.cells.push(move cell)
+        }
+        a.blocks.push(move block)
+        pos = end + 1
+    }
+}
+
+fn parse(source: str) -> Article {
+    let a = Article { ink: Vec.filled<Ink>(source.len(), .Plain) }
+    let depth: u64 = 0
+    let quotes: u64 = 0
+    let marker = ""
+    let task = md.TaskState.None
+    let raw: [u8] = source
+    md.parse_events(source, .Gfm) { batch, mut parser =>
+        for i in 0..batch.events.len() {
+            let event = batch.events[i]
+            highlight(mut a.ink, raw, batch.sources[i], event, quotes > 0)
+            let b = Block { depth, quote: quotes > 0 }
+            match event {
+                .Quote { count } => { quotes += count; continue }
+                .EndQuote { count } => { quotes -= count; continue }
+                .Item { kind, position, task: state } => {
+                    if position is .First { .. } { depth += 1 }
+                    marker = match kind {
+                        .Bullet => "•"
+                        .Ordered { start } => "$start."
+                    }
+                    task = state
+                    continue
+                }
+                .EndItem => { marker = ""; task = .None; continue }
+                .EndList { count, .. } => { depth -= count; marker = ""; task = .None; continue }
+                .Rule => b.kind = .Rule
+                .Heading { level, text } => {
+                    b.kind = .Heading(level)
+                    b.cells.push(inline_cell(mut parser, text.slice(batch.text), false))
+                    a.headings.push(Heading {
+                        block: a.blocks.len(), offset: batch.sources[i].start, level, label: heading_label(b.cells[0])
+                    })
+                }
+                .Para { text, .. } => b.cells.push(inline_cell(mut parser, text.slice(batch.text), false))
+                .Raw { text } => b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)) }] })
+                .Code { text, .. } => {
+                    b.kind = .Code
+                    b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)).replace("\t", "    ") }] })
+                }
+                .Table { text, layout } => {
+                    a.table(mut parser, text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, depth, quotes > 0)
+                    marker = ""
+                    task = .None
+                    continue
+                }
+            }
+            b.marker = marker.clone()
+            b.task = task
+            marker = ""
+            task = .None
+            a.blocks.push(move b)
+        }
+    }
+    a
+}

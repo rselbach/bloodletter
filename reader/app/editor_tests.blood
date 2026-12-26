@@ -1,0 +1,117 @@
+namespace reader
+
+test "selection and deletion treat a grapheme and CRLF as single units" {
+    let e = Editor.new("🎥é\r\nTroy")
+    e.reflow()
+    assert e.rows.len() == 2
+    let plain = ui.Mods {}
+    assert e.key(.Right, plain) && e.selection.caret == 4
+    assert e.key(.Right, ui.Mods { shift: true }) && e.end() == 7
+    assert e.key(.Backspace, plain) && e.doc.text() == "🎥\r\nTroy"
+    assert e.key(.Delete, plain) && e.doc.text() == "🎥Troy"
+    assert e.key(.Enter, plain) && e.doc.text() == "🎥\r\nTroy"
+    assert e.selection.caret == 6
+    e.insert("Abed\n")
+    assert e.doc.text() == "🎥\r\nAbed\r\nTroy"
+}
+
+test "undo and redo restore replaced source and the unsaved state" {
+    let e = Editor.new("# Troy")
+    e.reflow()
+    let ctrl = ui.Mods { cmd: true }
+    assert e.key(.Char { ch: 'a' }, ctrl)
+    e.insert("# Abed")
+    assert e.dirty() && e.doc.text() == "# Abed"
+    assert e.key(.Char { ch: 'z' }, ctrl) && !e.dirty()
+    assert e.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true })
+    assert e.dirty() && e.doc.text() == "# Abed"
+    e.insert("\0")
+    assert e.doc.text() == "# Abed"
+}
+
+test "wrapping and pointing preserve offsets and vertical movement restores the column" {
+    let e = Editor.new("Troy Abed\nA\nFilm\n")
+    e.columns = 5
+    e.visible = 2
+    e.reflow()
+    assert e.rows.len() == 5
+    e.hit(0, 5, false)
+    assert e.current() == 0 && e.selection.caret == 5
+    e.hit(1, 0, false)
+    assert e.current() == 1 && e.selection.caret == 5
+    e.hit(1, 3, false)
+    assert e.key(.Down, ui.Mods {}) && e.selection.caret == 11
+    assert e.key(.Down, ui.Mods {}) && e.selection.caret == 15
+    assert e.top == 2 && !e.dirty()
+    assert e.key(.End, ui.Mods { cmd: true }) && e.top == 3
+    e.insert("Greendale")
+    assert e.doc.text() == "Troy Abed\nA\nFilm\nGreendale"
+}
+
+test "an empty editor accepts typing, tab selection and undo back to empty" {
+    let e = Editor.new("")
+    e.reflow()
+    assert e.rows.len() == 1 && e.key(.Tab, ui.Mods {})
+    e.insert("Abed")
+    e.hit(0, 4, false)
+    e.hit(0, 8, true)
+    assert e.start() == 1 && e.end() == 5
+    e.apply(.Undo)
+    e.apply(.Undo)
+    assert !e.dirty() && e.current() == 0 && e.selection.caret == 0
+}
+
+test "save checks disk contents and a failed save never closes the window" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(128, 480.0, 320.0)
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = dir.join("Troy.md")?
+        std.sys.write_text(path, "Troy")?
+        let a = Reader { tabs: [Tab { path: path.clone(), editor: Editor.new("Troy"), article: Article {} }], pictures: Map.new() }
+        a.tabs[a.index].editor.insert("# ")
+        a.save_requested = true
+        a.advance(mut win, mut scene)
+        assert !a.tab().editor.dirty() && std.sys.Fs.read_text(path)? == "# Troy"
+        a.tabs[a.index].editor.insert("Abed and ")
+        std.sys.write_text(path, "# Greendale")?
+        a.request_quit()
+        assert a.prompt is .Close && !a.quit
+        a.save_requested = true
+        a.advance(mut win, mut scene)
+        assert a.prompt is .Conflict && !a.quit && a.tab().editor.dirty()
+        assert std.sys.Fs.read_text(path)? == "# Greendale"
+        a.save_requested = true
+        a.advance(mut win, mut scene)
+        assert a.quit && !a.tab().editor.dirty() && std.sys.Fs.read_text(path)? == "# Abed and Troy"
+        let missing = dir.join("Abed.md")?
+        let b = Reader { tabs: [Tab { path: missing.clone(), editor: Editor.new("Troy"), article: Article {} }], pictures: Map.new() }
+        b.tabs[b.index].editor.insert("Abed and ")
+        b.request_quit()
+        b.save_requested = true
+        b.advance(mut win, mut scene)
+        assert b.prompt is .Conflict && !b.quit && !std.sys.Fs.exists(missing)?
+        std.sys.Fs.make_dir_all(missing)?
+        b.save_requested = true
+        b.advance(mut win, mut scene)
+        assert b.prompt is .Failed && !b.quit && b.tab().editor.doc.text() == "Abed and Troy"
+    }
+}
+
+test "save shortcuts cannot confirm a conflict and Escape keeps the edited source" {
+    let a = Reader { tabs: [Tab { editor: Editor.new("Troy"), article: Article {} }], pictures: Map.new() }
+    a.tabs[a.index].editor.insert("# ")
+    a.prompt = .Conflict
+    let scene = ui.Scene.open<Msg>(128, 480.0, 320.0)
+    let win = ui.Window.headless(.Light)
+    let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+    scene.input_with(mut a, .Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert !a.save_requested && a.prompt is .Conflict
+    scene.input_with(mut a, .Key { key: .Escape, mods: ui.Mods {} }, draw, on)
+    assert a.prompt is .None && !a.quit && a.tab().editor.dirty()
+    a.request_quit()
+    let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+    scene.input_with(mut a, .Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert a.save_requested && a.prompt is .Close && !a.quit
+}

@@ -1,10 +1,125 @@
 # Blood Letter
 
-A Markdown editor and reader for macOS with native tabs and windows. Blood owns the documents,
-commands, atomic saves, syntax marks, outline, and GitHub-flavored Markdown
-rendering. An Objective-C adapter hosts AppKit's text view and WebKit's reader.
+Blood Letter is a Markdown editor and reader for macOS and Linux. Both use
+Blood's GitHub-flavored Markdown parser.
 
-## Build and run
+## Linux editor and reader
+
+### Build and run
+
+Use Blood 0.0.23, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
+install the development packages for Blood's Wayland and X11 backends.
+
+```sh
+sudo apt install make curl clang lld libwayland-dev libxkbcommon-dev libxcb1-dev \
+  libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+  fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev xdg-desktop-portal
+```
+
+Download the [wgpu-native v29.0.1.1 Linux release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)
+for your architecture. From the extracted directory, install its headers and shared library.
+
+```sh
+sudo install -d /usr/local/include/webgpu
+sudo install -m 644 include/webgpu/*.h /usr/local/include/webgpu/
+sudo install -m 755 lib/libwgpu_native.so /usr/local/lib/
+```
+
+From the repository root, build and start a blank document or open one or more UTF-8 files.
+
+```sh
+make
+./bloodletter
+./bloodletter "examples/After hours.md" README.md
+```
+
+The first build downloads and verifies the pinned Blood sources for the
+[reader workspace](reader/workspace.blood). Blood 0.0.23 rejects inline assembly
+in external packages. Its Linux UI uses assembly to declare optional libraries,
+so the build uses the unmodified UI as a local workspace member in `reader/pkg`.
+
+### Install and distribute
+
+With `patchelf` installed, run `make install` to install under `~/.local`.
+The installer adds a desktop entry for Markdown files and a `bl` shortcut
+when the name is available. Add `~/.local/bin` to your `PATH` to use it.
+
+```sh
+bl
+bl README.md "examples/After hours.md"
+```
+
+On a session bus, the launcher sends files to the running app. Opening a file
+again selects its existing tab across windows. On X11 the app asks the window
+manager to activate that window. On Wayland you may need to focus it yourself.
+Without a session bus each launch runs independently.
+
+`make dist` creates `bloodletter-linux-<architecture>.tar.gz` with the app,
+a private copy of wgpu-native, the desktop entry, icon and installer.
+Extract it and run `./install` on a compatible Linux system. The target needs
+the Wayland and X11 libraries, GLib/GIO, HarfBuzz, FreeType, Fontconfig,
+fonts and a Vulkan driver. Blood and the development headers are only needed
+to build from source.
+
+Run `make uninstall` from the source tree or `./install uninstall` from the
+archive to remove the app. Both support `PREFIX` and `DESTDIR` and leave
+your documents and view settings in place.
+
+### Use
+
+- Use Ctrl+T or Ctrl+N for a new tab. Ctrl+O opens one or more files in tabs.
+  Ctrl+Shift+N opens a new window.
+- Drag a tab outside the window or use **File → Detach Tab** (Ctrl+Shift+D).
+  **File → Merge Windows** (Ctrl+Shift+M) collects all tabs in the current window.
+- The tab strip appears when you have two or more documents. Click a tab or
+  use Ctrl+Tab and Ctrl+Shift+Tab to move between them. Each tab keeps its own
+  edits, undo history, view mode, outline and scroll positions.
+- A dot marks unsaved changes. Ctrl+S saves the current tab and Ctrl+Shift+S
+  saves it under a new name. Ctrl+W closes the tab and Ctrl+Shift+W closes
+  the window. With multiple windows, Ctrl+Q and the window close button offer
+  **Close Window** or **Quit All**. Cancelling a quit keeps all edits open.
+- New documents start in **Edit**. Files open in **Read** (Ctrl+3) on first use.
+  Use **Edit** (Ctrl+1) for Markdown source
+  or **Split** (Ctrl+2) to see the preview update as you type.
+- Split places the editor on the left and the preview on the right. In narrow
+  windows the preview moves below the editor. Scroll either pane independently
+  and click a pane to give it keyboard focus.
+- Toggle **Outline** with Ctrl+Shift+O or hide it with Escape. The heading list
+  updates as you type and highlights the current section as you scroll. Click a
+  heading to jump to it. In Split, both panes move to the heading.
+- Edit and Split highlight Markdown as you type. Headings, list markers, tasks,
+  quotes, links, images, emphasis and code stay visible in the source.
+  Fenced code uses a single color regardless of language.
+- In the editor, drag or use Shift+arrow keys to select text. Ctrl+A selects all.
+  Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste. Ctrl+Z undoes an edit and
+  Ctrl+Shift+Z redoes it. Long lines wrap without adding line breaks to the file.
+- The first save prompts for a filename. Saves are atomic.
+  If the file changed or disappeared on disk,
+  Blood Letter asks before replacing it. Closing with unsaved changes offers
+  Save, Discard or Cancel.
+- In the preview, scroll with the mouse, arrow keys, Page Up, Page Down, Space or Shift+Space.
+  Home and End jump to the top and bottom. Ctrl+↑ and Ctrl+↓ move between headings.
+- Use Ctrl+= and Ctrl+− to adjust text size, Ctrl+0 to reset and Ctrl+Q to quit.
+- Click HTTP, HTTPS or mail links to open them with `xdg-open`. Raw HTML stays
+  inert. Images load only from the document folder and its subdirectories.
+  Remote URLs, parent paths and symlinks fall back to the image description.
+
+Open and Save As use the XDG Desktop Portal over D-Bus via GIO. Your desktop
+needs a running session bus and a portal backend that supports FileChooser.
+Blood Letter has no GTK dependency. If the portal is unavailable, you can
+still open a file from the command line and save edits to it with Ctrl+S.
+
+Reopening a file restores the mode, selection, scroll positions, outline
+visibility and zoom. Blood Letter stores these settings by canonical file path
+in `$XDG_STATE_HOME/bloodletter` (normally `~/.local/state/bloodletter`).
+The state files contain no document text. Unsaved drafts stay in memory.
+
+Run `make test` to test the reader and the original Blood package. The latter
+also needs `blood toolchain install 0.0.22`.
+
+## macOS editor and reader
+
+### Build and run
 
 Use Blood 0.0.22 and Xcode 26 or later on Apple silicon. The build uses Xcode’s
 asset compiler for the light and dark app icons. The app runs on macOS 15 or
@@ -20,7 +135,7 @@ For development, run `blood run -- "examples/After hours.md"` or omit the file
 to start with a blank document. Run `make test` for the document, parser,
 SQLite state and update tests.
 
-## Use
+### Use
 
 On launch, the app installs `~/.local/bin/bl` if that path is free. With
 `~/.local/bin` on your `PATH`, run `bl` to launch or focus Blood Letter, or
@@ -42,7 +157,7 @@ Documents are UTF-8. The reader escapes raw HTML and displays local images from
 the document folder and its subfolders. Remote images are blocked. Edit Markdown
 in the source pane to change task checkboxes.
 
-## Updates
+### Updates
 
 Stable releases check for updates ten seconds after launch and hourly while
 open. You can also choose **Blood Letter → Check for Updates…**. Click **Update
@@ -55,7 +170,7 @@ app's identity, version, architecture, Developer ID and notarization before
 replacing the bundle. A read-only copy offers the DMG instead. Local builds
 and prereleases only check manually and never replace themselves.
 
-## Release
+### Release
 
 Push a tag such as `v0.1.0` to publish an Apple silicon DMG, update ZIP and
 SHA-256 checksums on GitHub Releases. A tag such as `v0.2.0-rc.1` creates a prerelease.

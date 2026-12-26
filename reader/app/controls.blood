@@ -1,0 +1,90 @@
+namespace reader
+
+fn action(mut v: ui.View<Msg>, label: str, width: f32, active: bool, move msg: Msg) {
+    let style = v.style(ui.Style {
+        font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM, align: .Center }
+        bg: .Some(rgb(if active { 0x903826 } else { 0xefe9dd }))
+        color: .Some(rgb(if active { 0xffffff } else { 0x433a34 }))
+        radius: 6.0
+    })
+    v.button_box(label, label, .Fixed(width), .Fixed(30.0), style, move msg)
+}
+
+fn toolbar(a: Reader, mut v: ui.View<Msg>) {
+    let dirty = a.tab().editor.dirty()
+    let compact = v.width() < 455.0
+    let margin = if compact { 5.0 } else { INSET }
+    let pad = ui.Insets { left: margin, right: margin }
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
+    v.row("tools", ui.Box { h: .Fixed(BAR), pad, gap: if compact { 3.0 } else { 6.0 }, align: .Center, style: paper }) { mut v =>
+        action(mut v, "File", if compact { 39.0 } else { 50.0 }, false, .Files)
+        action(mut v, "Edit", if compact { 42.0 } else { 56.0 }, a.tab().mode == .Edit, .Mode(.Edit))
+        action(mut v, "Split", if compact { 48.0 } else { 60.0 }, a.tab().mode == .Split, .Mode(.Split))
+        action(mut v, "Read", if compact { 53.0 } else { 60.0 }, a.tab().mode == .Read, .Mode(.Read))
+        action(mut v, "Outline", if compact { 69.0 } else { 78.0 }, a.tab().outline, .Outline)
+        v.spacer("gap", .Fill, .Fill)
+        if dirty && a.tabs.len() == 1 && v.width() > 525.0 {
+            v.label_styled("Unsaved", v.style(ui.Style { color: .Some(rgb(0x83432f)) }))
+        }
+        if a.tab().mode != .Read || dirty { action(mut v, "Save", if compact { 48.0 } else { 60.0 }, dirty, .Save) }
+    }
+}
+
+fn file_keys(mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'n' }, ctrl, .New)
+    v.key(.Char { ch: 't' }, ctrl, .New)
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, shift: true }, .Window(.New))
+    v.key(.Char { ch: 'd' }, ui.Mods { cmd: true, shift: true }, .Window(.Detach))
+    v.key(.Char { ch: 'm' }, ui.Mods { cmd: true, shift: true }, .Window(.Merge))
+    v.key(.Char { ch: 'o' }, ctrl, .OpenFile)
+    v.key(.Char { ch: 's' }, ctrl, .Save)
+    v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .SaveAs)
+}
+
+fn confirmation(a: Reader, mut v: ui.View<Msg>) {
+    let prompt = a.prompt
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
+    let ink = v.style(ui.Style { font: font(17, 22.0), color: .Some(rgb(0x312c29)), text_align: .Some(.Center) })
+    v.key(.Escape, ui.Mods {}, .Cancel)
+    if prompt is .Files {
+        file_keys(mut v)
+        v.col("files", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: paper }) { mut v =>
+            action(mut v, "New Tab", 160.0, false, .New)
+            action(mut v, "New Window", 160.0, false, .Window(.New))
+            if a.tabs.len() > 1 { action(mut v, "Detach Tab", 160.0, false, .Window(.Detach)) }
+            if a.multiple { action(mut v, "Merge Windows", 160.0, false, .Window(.Merge)) }
+            action(mut v, "Open…", 160.0, false, .OpenFile)
+            action(mut v, "Save", 160.0, false, .Save)
+            action(mut v, "Save As…", 160.0, false, .SaveAs)
+            action(mut v, "Cancel", 160.0, false, .Cancel)
+        }
+        return
+    }
+    let label = match prompt {
+        .Waiting(_) | .Choose(_) => "Waiting for the file chooser…"
+        .OpenFailed => "Some files couldn’t be opened as UTF-8 text."
+        .Reviewing => "Review unsaved changes in the other windows."
+        .Windows => "Close this window or quit Blood Letter?"
+        .WindowFailed => "Couldn’t open a new window."
+        .Busy => "Finish the dialog in the other window first."
+        .Unavailable => "File chooser unavailable. Check the desktop portal."
+        .ReplaceFile => "The file already exists. Replace it?"
+        .AlreadyOpen => "That file is already open in another tab."
+        .Close => "Save changes to “${a.tab_name(a.index)}”?"
+        .Conflict => "File changed or missing. Replace it?"
+        _ => "Couldn’t save. Your edits are still open."
+    }
+    v.col("confirm", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, style: paper }) { mut v =>
+        v.text_box("question", label, .Fill, .Hug, ink)
+        v.row("options", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
+            if prompt is .Windows { action(mut v, "Close Window", 116.0, false, .CloseWindow) }
+            if prompt is .Close { action(mut v, "Discard", 78.0, false, .Discard) }
+            action(mut v, "Cancel", 74.0, false, .Cancel)
+            if prompt is .Windows { action(mut v, "Quit All", 82.0, true, .Window(.Quit)) }
+            if prompt is .Conflict | .ReplaceFile { action(mut v, "Replace", 82.0, true, .Replace) }
+            if prompt is .Close { action(mut v, "Save", 64.0, true, .Save) }
+        }
+    }
+    if prompt is .Close { v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save) }
+}

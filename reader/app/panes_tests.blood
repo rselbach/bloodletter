@@ -1,0 +1,148 @@
+namespace reader
+
+test "split panes follow the window and match the pointer regions on either side of the breakpoint" {
+    let a = Reader { tabs: [Tab { mode: .Split, editor: Editor.new("Troy"), article: parse("Troy") }], pictures: Map.new() }
+    let w = ui.Scene.open<Msg>(128, 961.0, 820.0)
+    let win = ui.Window.headless(.Light)
+    let panes = body_id().child("panes")
+    for width in [961.0f32, 660.0, 659.0, 405.0] {
+        w.input_with(mut a, .Resize { width, height: 741.0 }, draw, on)
+        let bounds = layout(.Split, width, 741.0)
+        a.tabs[a.index].editor.resize(a.grid, bounds.source)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.rect_of(panes.child("source")) == .Some(bounds.source)
+        assert w.rect_of(panes.child("page")) == .Some(bounds.page)
+        assert bounds.page.right() == width && bounds.page.bottom() == 741.0
+        assert (width >= 660.0) == (bounds.page.x > 0.0)
+        assert bounds.source.contains(24.0, BAR + 2.0)
+        assert !bounds.source.contains(bounds.page.x, bounds.page.y)
+    }
+}
+
+priv fn event(kind: u32, a: i32, b: i32, mods: u32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, a, b, mods, t_ns: 0 }
+}
+
+test "Ctrl+2 previews unsaved typing and undo from the same document" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let a = Reader { tabs: [Tab { editor: Editor.new("Troy"), article: parse("Troy") }], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 960.0, 500.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '2', 0, 1))
+        assert a.tab().mode == .Split && a.source_focused() && !a.tab().editor.rows.is_empty()
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        route(mut a, mut win, mut w, event(ui.engine.EV_TEXT, 0, '#', 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 32, 0, 0))
+        assert a.refresh_content(mut win, ".") && a.tab().article.headings.len() == 1 && a.tab().article.headings[0].block == 0
+        assert a.tab().editor.saved == "Troy" && a.tab().editor.doc.text() == "# Troy"
+        assert !a.refresh_content(mut win, ".")
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '1', 0, 1))
+        assert a.tab().mode == .Edit
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 'z', 0, 1))
+        assert a.refresh_content(mut win, ".") && a.images_rev != a.tab().article_rev
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '2', 0, 1))
+        assert a.refresh_content(mut win, ".") && a.tab().article.headings.is_empty()
+        assert a.tab().editor.doc.text() == "#Troy" && a.tab().editor.selection.caret == 1
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '3', 0, 1))
+        assert a.tab().mode == .Read && a.tab().editor.dirty()
+    }
+}
+
+test "wheel follows the pointer, clicks change keyboard focus and selection drags stay captured" {
+    provide { ui.WindowHost } {
+        let text = "Troy\nAbed\nAnnie\nShirley\nJeff\nBritta\nDean\nGreendale"
+        let a = Reader { tabs: [Tab { editor: Editor.new(text), article: parse(text) }], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 800.0, 150.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '2', 0, 1))
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let wheel = event(ui.engine.EV_SCROLL, 0, -384, 0)
+        route(mut a, mut win, mut w, event(ui.engine.EV_MOVE, 600 * 16, 80 * 16, 0))
+        route(mut a, mut win, mut w, wheel)
+        assert a.tab().editor.top == 0 && a.source_focused()
+        route(mut a, mut win, mut w, event(ui.engine.EV_DOWN, 600 * 16, 80 * 16, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_UP, 600 * 16, 80 * 16, 0))
+        assert !a.source_focused()
+        route(mut a, mut win, mut w, event(ui.engine.EV_TEXT, 0, 'x', 0))
+        assert !a.tab().editor.dirty()
+        route(mut a, mut win, mut w, event(ui.engine.EV_MOVE, 40 * 16, 70 * 16, 0))
+        route(mut a, mut win, mut w, wheel)
+        assert a.tab().editor.top == 1 && !a.source_focused()
+        route(mut a, mut win, mut w, event(ui.engine.EV_DOWN, 16 * 16, 70 * 16, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_UP, 600 * 16, 70 * 16, 0))
+        assert a.source_focused() && !a.tab().editor.dragging
+        assert a.tab().editor.start() == 5 && a.tab().editor.end() == 9
+    }
+}
+
+test "live preview retains a shared image until the last reference is removed" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let text = "![Troy](campus.svg) ![Abed](campus.svg)"
+        let a = Reader { tabs: [Tab { mode: .Split, editor: Editor.new(text), article: parse(text) }], pictures: Map.new() }
+        let win = ui.Window.headless(.Light)
+        a.pictures.insert("campus.svg", .Some(Picture { id: ui.ImageId.none(), width: 80.0, height: 40.0 }))
+        a.tabs[a.index].editor.insert("# Greendale\n\n")
+        assert a.refresh_content(mut win, ".")
+        assert a.pictures.len() == 1 && a.pictures.lookup("campus.svg") is .Some(.Some(pic)) && pic.width == 80.0
+        assert a.tabs[a.index].editor.key(.Char { ch: 'a' }, ui.Mods { cmd: true })
+        a.tabs[a.index].editor.insert("Greendale")
+        assert a.refresh_content(mut win, ".") && a.pictures.len() == 0
+    }
+}
+
+test "clicking a duplicate heading in Split jumps both panes and follows unsaved edits" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let text = "# Troy\n\nAbed\n\n# Troy\n\nGreendale\n\nAnnie\n\nShirley\n\nJeff\n\nBritta\n\n## Film"
+        let a = Reader { tabs: [Tab { editor: Editor.new(text), article: parse(text) }], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 960.0, 260.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert !a.tab().outline
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 'o', 0, 3))
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '2', 0, 1))
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert a.tab().outline && a.tab().mode == .Split && current_heading(a, w) == .Some(0)
+        let row = w.rect_of(body_id().child("outline").index(1)) ?? { assert false; return }
+        let y = ((row.y + row.h * 0.5) * 16.0).to_i32()
+        route(mut a, mut win, mut w, event(ui.engine.EV_DOWN, 36 * 16, y, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_UP, 36 * 16, y, 0))
+        assert a.tab().editor.selection.caret == "# Troy\n\nAbed\n\n".len() && a.tab().editor.top == 4
+        assert a.jump == .Some(2) && a.source_focused()
+        navigate(mut a, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        track_outline(mut a, mut w)
+        assert w.scroll_of(page_id()) > 0.0 && a.tab().active == .Some(1)
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 63275, 0, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_TEXT, 0, '!', 0))
+        assert a.refresh_content(mut win, ".") && a.tab().article.headings[1].label == "Troy!"
+        assert a.tab().editor.dirty() && current_heading(a, w) == .Some(1)
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 27, 0, 0))
+        assert !a.tab().outline
+    }
+}
+
+test "opening the outline keeps a scrolled editor in place and offsets source clicks" {
+    provide { ui.WindowHost } {
+        let text = "# Troy\n\nFilm\n\n## Abed\n\nAnnie\n\nShirley\n\nJeff\n\nBritta\n\n## Greendale"
+        let a = Reader { tabs: [Tab { editor: Editor.new(text), article: parse(text) }], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 800.0, 300.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, '2', 0, 1))
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        route(mut a, mut win, mut w, event(ui.engine.EV_MOVE, 50 * 16, 70 * 16, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_SCROLL, 0, -4 * 384, 0))
+        assert a.tab().editor.top == 4 && current_heading(a, w) == .Some(1)
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 'o', 0, 3))
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let bounds = layout(.Split, 800.0, 300.0, true)
+        assert bounds.page.x == bounds.sidebar && bounds.page.y > BAR
+        assert w.rect_of(page_id()) == .Some(bounds.page) && a.tab().editor.top == 4
+        let x = ((bounds.sidebar + a.grid.left) * 16.0).to_i32()
+        route(mut a, mut win, mut w, event(ui.engine.EV_DOWN, x, 70 * 16, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_UP, x, 70 * 16, 0))
+        assert a.tab().editor.selection.caret == a.tab().article.headings[1].offset
+    }
+}

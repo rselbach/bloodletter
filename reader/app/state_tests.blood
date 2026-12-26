@@ -1,0 +1,35 @@
+namespace reader
+
+test "restoring a split view keeps scroll independent from the caret and clamps changed text" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        let path = temp.join("Abed.md")?
+        let text = ""
+        for i in 0..100 { text.push("Film $i\n") }
+        let a = Reader { tabs: [Tab.document(path, text)], state_dir: dir.clone(), pictures: Map.new() }
+        a.tabs[0].mode = .Split
+        a.tabs[0].outline = true
+        a.tabs[0].zoom = 120
+        a.tabs[0].page_y = 420.0
+        a.tabs[0].editor.selection = ui.doc.Selection { anchor: 8, caret: 2 }
+        let win = ui.Window.headless(.Light)
+        let scene = ui.Scene.open<Msg>(128, 960.0, 400.0)
+        a.resize_source(win, scene)
+        a.tabs[0].editor.top = 24
+        a.checkpoint(true)
+        let b = Reader { tabs: [Tab.document(path, text)], pictures: Map.new() }
+        b.tabs[0].resume(dir)
+        b.resize_source(win, scene)
+        assert b.tab().position() == a.tab().position()
+        let changed = Tab.document(path, "🎥")
+        changed.resume(dir)
+        assert changed.editor.selection.anchor == 4 && changed.editor.selection.caret == 0
+        std.sys.write_text(state_file(dir, path), "broken")?
+        let fresh = Tab.document(path, text)
+        fresh.resume(dir)
+        assert fresh.mode == .Read && fresh.editor.selection.caret == 0
+    }
+}

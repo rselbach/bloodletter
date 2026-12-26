@@ -1,0 +1,155 @@
+namespace reader
+
+test "Ctrl+T and Ctrl+Tab keep separate edits, selections, undo history and view settings" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
+        let a = Reader { tabs: [Tab.document("", "", 1)], drafts: 1, pictures: Map.new() }
+        a.resize_source(win, w)
+        a.tabs[0].editor.insert("Troy")
+        a.tabs[0].mode = .Split
+        a.tabs[0].outline = true
+        a.tabs[0].zoom = 120
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Key { key: .Char { ch: 't' }, mods: ui.Mods { cmd: true } }, draw, on)
+        a.advance(mut win, mut w)
+        assert a.index == 1 && a.tabs.len() == 2 && a.tab().title() == "Untitled 2"
+        assert a.tab().mode == .Edit && !a.tab().editor.dirty() && a.prompt is .None
+        a.tabs[1].editor.insert("Abed")
+        a.tabs[1].zoom = 80
+        a.tabs[1].outline = false
+        let cycle = ui.engine.HostEvent { kind: ui.engine.EV_KEY, a: 9, b: 0, mods: 1, t_ns: 0 }
+        route(mut a, mut win, mut w, cycle)
+        a.advance(mut win, mut w)
+        assert a.index == 0 && a.tab().editor.selection.caret == 4
+        assert a.tab().mode == .Split && a.tab().outline && a.tab().zoom == 120
+        assert a.tab().editor.doc.text() == "Troy"
+        a.tabs[0].editor.apply(.Undo)
+        assert !a.tab().editor.dirty() && a.tabs[1].editor.doc.text() == "Abed"
+        route(mut a, mut win, mut w, cycle)
+        a.advance(mut win, mut w)
+        assert a.tab().editor.doc.text() == "Abed" && a.tab().zoom == 80 && !a.tab().outline
+    }
+}
+
+test "the desktop picker deduplicates canonical paths and protects other tabs during Save As" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let troy = dir.join("Troy.md")?
+        let abed = dir.join("🎥 Abed.md")?
+        let alias = dir.join("Barnes.md")?
+        std.sys.write_text(troy, "Troy")?
+        std.sys.write_text(abed, "Abed")?
+        std.os.symlink(troy, alias)?
+        let a = Reader { tabs: [Tab.document(troy, "Troy")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
+        let win = ui.Window.headless(.Light)
+        a.tabs[0].editor.insert("# ")
+        a.selected(.Open, "$abed\0$alias\0$abed", mut win, mut w)
+        assert a.tabs.len() == 2 && a.index == 1 && a.tab().path == abed
+        a.selected(.Save, alias, mut win, mut w)
+        assert a.prompt is .AlreadyOpen && a.tab().path == abed
+        assert std.sys.Fs.read_text(troy)? == "Troy"
+        a.cancel()
+        a.selected(.Open, alias, mut win, mut w)
+        assert a.index == 0 && a.tab().editor.doc.text() == "# Troy" && a.tab().editor.dirty()
+    }
+}
+
+test "cancelling a later quit prompt preserves previously discarded edits" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
+        let a = Reader { tabs: [Tab.document("", "", 1), Tab.document("", "", 2), Tab.document("", "", 3)],
+            index: 2, pictures: Map.new() }
+        a.tabs[2].editor.insert("Abed")
+        a.tabs[1].editor.insert("Troy")
+        a.request_quit()
+        assert a.prompt is .Close && a.index == 2
+        let discard = ui.key("confirm").child("options").child("Discard")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(discard), draw, on)
+        a.advance(mut win, mut w)
+        assert a.index == 1 && a.prompt is .Close && !a.quit
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Key { key: .Escape }, draw, on)
+        assert a.tabs.len() == 3 && !a.quit && a.next is .Stay
+        assert a.tabs[2].editor.doc.text() == "Abed" && a.tabs[1].editor.doc.text() == "Troy"
+        a.request_quit()
+        w.invalidate()
+        for i in 0..2 {
+            let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+            w.input_with(mut a, .Activate(discard), draw, on)
+            a.advance(mut win, mut w)
+            assert a.index == 2
+            if i == 0 { assert a.prompt is .Close && a.next is .Quit(1) }
+            assert a.quit == (i == 1)
+        }
+    }
+}
+
+test "overflow keeps the selected tab visible and closing a neighbor preserves focus" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 410.0, 500.0)
+        let a = Reader { tabs: [Tab.document("Troy.md", ""), Tab.document("Abed.md", ""),
+            Tab.document("Annie.md", ""), Tab.document("Shirley.md", "")], pictures: Map.new() }
+        let strip = ui.key("window").child("tabs")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(strip.child("prev")), draw, on)
+        a.advance(mut win, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert a.index == 3 && w.rect_of(strip.index(3)) is .Some(r) && r.right() <= 410.0
+        assert w.rect_of(page_id()) is .Some(page) && page.y == BAR + TAB_HEIGHT
+        w.input_with(mut a, .Activate(strip.index(2).child("close")), draw, on)
+        a.advance(mut win, mut w)
+        assert a.tabs.len() == 3 && a.index == 2 && a.tab().path == "Shirley.md"
+        a.close_tab(2, mut win, mut w)
+        assert a.index == 1 && a.tab().path == "Abed.md"
+        a.close_tab(0, mut win, mut w)
+        assert a.index == 0 && !a.quit
+        a.close_tab(0, mut win, mut w)
+        assert a.quit
+    }
+}
+
+test "preview and outline scrolling survive switching to a different document" {
+    provide { ui.WindowHost } {
+        let text = ""
+        for i in 0..16 { text.push("# Film $i\n\nTroy and Abed\n\n") }
+        let a = Reader { tabs: [Tab.document("Troy.md", text), Tab.document("Abed.md", text)], pictures: Map.new() }
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 920.0, 300.0)
+        a.tabs[0].outline = true
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Key { key: .End }, draw, on)
+        navigate(mut a, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        track_outline(mut a, mut w)
+        a.remember_view(w)
+        let page = a.tab().page_y
+        let list = a.tab().outline_y
+        assert page > 0.0 && list > 0.0
+        a.select(1, mut win, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        a.restore_view(mut w)
+        assert !a.tab().outline && w.scroll_of(page_id()) == 0.0
+        a.select(0, mut win, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        a.restore_view(mut w)
+        assert w.scroll_of(page_id()) == page
+        assert w.scroll_of(body_id().child("outline")) == list
+    }
+}
+
+test "equal filenames show enough of the parent directory to identify each tab" {
+    let a = Reader { tabs: [
+        Tab.document("/Greendale/Film/Notes.md", ""),
+        Tab.document("/City College/Film/Notes.md", ""),
+        Tab.document("/Greendale/Study.md", "")
+    ], pictures: Map.new() }
+    assert a.tab_name(0) == "Greendale/Film/Notes.md"
+    assert a.tab_name(1) == "City College/Film/Notes.md"
+    assert a.tab_name(2) == "Study.md"
+}

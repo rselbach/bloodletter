@@ -1,0 +1,109 @@
+namespace reader
+
+test "GFM structure survives CRLF, quotes, fences, nested lists and tasks" {
+    let article = parse("# 🎥 *Troy*\r\n\r\n> Greendale\r\n\r\n3. Abed\n   - [x] Library\n4. Troy\n\n~~~\n# Greendale\n~~~\n\nStudy room\n===")
+    assert article.headings.len() == 2 && article.headings[0].block == 0 && article.headings[1].block == 6
+    let b = article.blocks
+    assert b[0].cells[0].runs[1].style.italic == 1
+    assert b[1].quote && !b[2].quote
+    assert b[2].marker == "3."
+    assert b[3].depth == 2 && b[3].task is .Checked
+    assert b[4].depth == 1 && b[4].marker == "4."
+    assert b[5].kind is .Code && b[5].cells[0].runs[0].text == "# Greendale\n"
+    assert b[6].kind is .Heading(1) && b[6].depth == 0
+}
+
+test "tables use parser cell boundaries, inline styles and column alignment" {
+    let a = parse("| Name | Role |\n| :--- | ---: |\n| **Abed** | Film\\|TV |\n| Troy |")
+    assert a.blocks.len() == 3
+    assert a.blocks[0].kind is .TableRow(true)
+    let row = a.blocks[1].cells
+    assert row[0].runs[0].style.bold == 1 && row[0].runs[0].text == "Abed"
+    assert row[1].runs[0].text == "Film|TV" && row[1].align is .Right
+    assert a.blocks[2].cells.len() == 2 && a.blocks[2].cells[1].runs.is_empty()
+}
+
+test "links are explicit, HTML is text and image alt text stays separate" {
+    let a = parse("[Troy][t] and ![**Abed**](campus.svg)\n\n<script>Greendale</script>\n\n[t]: https://example.com")
+    let runs = a.blocks[0].cells[0].runs
+    assert runs[0].link == "https://example.com"
+    assert runs[2].image_path == "campus.svg" && runs[2].text == "Abed"
+    assert a.blocks[1].cells[0].runs[0].text.contains("<script>Greendale</script>")
+    assert external("https://example.com") && external("mailto:troy@example.com")
+    assert !external("file:///tmp/Troy") && !external("javascript:void(0)")
+}
+
+test "image paths are checked after decoding and keep plus signs" {
+    assert image_path("./Greendale/Film%20+%20TV.SVG") is .Some(p) && p == "./Greendale/Film + TV.SVG"
+    for path in ["//example.com/troy.jpg", "/troy.jpg", "../troy.jpg", "Abed/%2e%2e%2ftroy.jpg",
+        "https://example.com/troy.jpg", "file:/Troy.jpg", "Troy%00.png", "Troy.md", "bad%ZZ.png"] {
+        assert image_path(path).is_none()
+    }
+}
+
+test "a local image can be read but neither file nor directory symlinks are followed" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.join("Greendale")?
+        let gallery = std.path.join(root, "Film")
+        std.sys.Fs.make_dir_all(gallery)?
+        let image_file = std.path.join(gallery, "Troy.png")
+        std.sys.write_text(image_file, "Greendale")?
+        std.os.symlink(image_file, std.path.join(root, "Abed.png"))?
+        std.os.symlink(gallery, std.path.join(root, "AV"))?
+        assert read_image(root, "Film/Troy.png") is .Some(data) && data.len() == 9
+        assert read_image(root, "Abed.png").is_none()
+        assert read_image(root, "AV/Troy.png").is_none()
+    }
+}
+
+test "narrow layouts wrap long words and heading jumps skip the title" {
+    let article = parse("# Troy\n\nGreendaleGreendaleGreendaleGreendaleGreendaleGreendale\n\n## Abed")
+    let app = Reader { tabs: [Tab { editor: Editor.new(""), article: move article }], pictures: Map.new() }
+    let w = ui.Scene.open<Msg>(128, 200.0, 120.0)
+    let sh = ui.Window.headless(.Light)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+    let first = section_delta(w, app.tab().article.headings, true)
+    assert first > 100.0
+    assert section_delta(w, app.tab().article.headings, false) == 0.0
+    w.input_with(mut app, .Resize { width: 480.0, height: 120.0 }, draw, on)
+    let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+    assert section_delta(w, app.tab().article.headings, true) < first
+}
+
+test "outline labels use rendered text and retain original UTF-8 heading offsets" {
+    let text = "\u{feff}# 🎥 **Troy** &amp; [Abed](film.md)\r\n\r\n~~~\r\n# Film\r\n~~~\r\n\r\nGreendale\r\n---\r\n\r\n###"
+    let a = parse(text)
+    assert a.headings.len() == 3
+    assert a.headings[0].label == "🎥 Troy & Abed" && a.headings[0].offset == 3
+    assert a.headings[1].label == "Greendale" && a.headings[1].level == 2
+    assert text.find("Greendale")? == a.headings[1].offset
+    assert a.headings[2].label == "Untitled" && a.headings[2].level == 3
+}
+
+test "a long outline reveals the current section and preserves the reading position on rewrap" {
+    let text = ""
+    for i in 0..12 { text.push("## Film $i\n\nTroy and Abed at Greendale Community College.\n\n") }
+    let a = Reader { tabs: [Tab { outline: true, editor: Editor.new(text), article: parse(text) }], pictures: Map.new() }
+    let w = ui.Scene.open<Msg>(128, 540.0, 200.0)
+    let win = ui.Window.headless(.Light)
+    let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+    track_outline(mut a, mut w)
+    assert a.tab().active == .Some(0)
+    w.input_with(mut a, .Key { key: .End }, draw, on)
+    navigate(mut a, mut w)
+    let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+    track_outline(mut a, mut w)
+    assert a.tab().active == .Some(11) && w.scroll_of(body_id().child("outline")) > 0.0
+    w.input_with(mut a, .Key { key: .PageUp }, draw, on)
+    navigate(mut a, mut w)
+    let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+    let before = page_anchor(w, a.tab().article.blocks.len()) ?? { assert false; return }
+    w.input_with(mut a, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+    restore_page(mut a, mut w, before)
+    let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+    let after = page_anchor(w, a.tab().article.blocks.len()) ?? { assert false; return }
+    assert !a.tab().outline && before.block == after.block && std.f32.abs(before.y - after.y) < 1.0
+}

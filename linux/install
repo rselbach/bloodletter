@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Install the unpacked Linux build, leaving unrelated commands alone.
+set -euo pipefail
+
+prefix=${PREFIX:-"${HOME}/.local"}
+root="${DESTDIR:-}${prefix}"
+if [[ "${root}" != /* ]]; then root="${PWD}/${root}"; fi
+bin="${root}/bin"
+lib="${root}/lib/bloodletter"
+desktop="${root}/share/applications/blood-letter.desktop"
+icon="${root}/share/pixmaps/blood-letter.png"
+if [[ "${prefix}" != /* || "${prefix}" == *[$'\n\r\t"\x60$\\']* ]]; then
+  echo "Use an absolute PREFIX without shell or desktop quoting." >&2
+  exit 1
+fi
+
+refresh_desktop() {
+  if [[ -z "${DESTDIR:-}" ]] && command -v update-desktop-database >/dev/null; then
+    update-desktop-database "${root}/share/applications"
+  fi
+}
+
+if [[ "${1:-}" == uninstall ]]; then
+  if [[ "$(readlink "${bin}/bl" || true)" == bloodletter ]]; then
+    rm -f -- "${bin}/bl"
+  fi
+  rm -f -- "${bin}/bloodletter" "${desktop}" "${icon}" \
+    "${lib}/libwgpu_native.so" "${lib}/LICENSE.blood.txt" "${lib}/LICENSE.wgpu-native.txt"
+  rmdir --ignore-fail-on-non-empty "${lib}" 2>/dev/null || true
+  if [[ -d "${root}/share/applications" ]]; then refresh_desktop; fi
+  exit 0
+fi
+
+cd -- "$(dirname -- "$0")"
+install -d "${bin}" "${lib}" "${root}/share/applications"
+install -m 644 libwgpu_native.so LICENSE.blood.txt LICENSE.wgpu-native.txt "${lib}/"
+install -m 755 bloodletter "${bin}/bloodletter"
+install -Dm 644 blood-letter.png "${icon}"
+# Desktop launchers often don't inherit the user's shell PATH.
+command="${prefix//%/%%}/bin/bloodletter"
+entry=$(mktemp)
+trap 'rm -f "${entry}"' EXIT
+while IFS= read -r line; do
+  if [[ "${line}" == Exec=* ]]; then
+    printf 'Exec="%s" %%F\n' "${command}"
+  else
+    printf '%s\n' "${line}"
+  fi
+done <blood-letter.desktop >"${entry}"
+install -m 644 "${entry}" "${desktop}"
+if [[ ! -e "${bin}/bl" && ! -L "${bin}/bl" ]]; then
+  ln -s bloodletter "${bin}/bl"
+elif [[ "$(readlink "${bin}/bl" || true)" != bloodletter ]]; then
+  echo "Kept existing ${bin}/bl. Use ${bin}/bloodletter instead." >&2
+fi
+refresh_desktop

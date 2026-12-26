@@ -1,0 +1,196 @@
+namespace reader
+
+// Offsets always refer to the original UTF-8. Soft breaks and expanded tabs
+// belong to the view only, so saving preserves the source byte for byte.
+@derive(Copy, Eq)
+struct Row { start: u64, end: u64 }
+
+struct Editor {
+    doc: ui.doc.Document
+    saved: str
+    selection: ui.doc.Selection = ui.doc.Selection {}
+    rows: Vec<Row> = []
+    columns: u64 = 80
+    visible: u64 = 25
+    top: u64 = 0
+    initial_top: Option<u64> = .None
+    wheel: f32 = 0.0
+    goal: Option<u64> = .None
+    trailing: bool = false
+    dragging: bool = false
+    crlf: bool = false
+}
+
+fn Editor.new(text: str) -> Editor {
+    let doc = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit { edits: 1024, bytes: 16_777_216 })
+    Editor { doc: move doc, saved: text.clone(), crlf: text.contains("\r\n") }
+}
+
+fn Editor.dirty(e: Editor) -> bool { e.doc.text() != e.saved }
+
+fn Editor.start(e: Editor) -> u64 { std.num.min(e.selection.anchor, e.selection.caret) }
+fn Editor.end(e: Editor) -> u64 { std.num.max(e.selection.anchor, e.selection.caret) }
+
+fn Editor.reflow(mut e: Editor) {
+    e.rows.clear()
+    let text = e.doc.text()
+    let start: u64 = 0
+    let pos: u64 = 0
+    let col: u64 = 0
+    let space: u64 = 0
+    while pos < text.len() {
+        let b = text.byte(pos)
+        let cluster = std.text.cluster_bounded(text, pos, text.len())
+        let width = if b == 9 { 4 } else { cluster.width }
+        if b == 10 || b == 13 {
+            e.rows.push(Row { start, end: pos })
+            start = cluster.end
+            col = 0
+        } else if col + width > e.columns && pos > start {
+            let end = if space > start { space } else { pos }
+            e.rows.push(Row { start, end })
+            start = end
+            pos = end
+            col = 0
+            continue
+        } else {
+            if b == 32 || b == 9 { space = cluster.end }
+            col += width
+        }
+        pos = cluster.end
+    }
+    e.rows.push(Row { start, end: pos })
+    e.reveal()
+}
+
+fn Editor.row_at(e: Editor, offset: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = e.rows.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if e.rows[mid].start <= offset { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+fn Editor.current(e: Editor) -> u64 {
+    let row = e.row_at(e.selection.caret)
+    if e.trailing && row > 0 && e.rows[row - 1].end == e.selection.caret { return row - 1 }
+    row
+}
+
+fn Editor.last_top(e: Editor) -> u64 { std.num.max(e.rows.len(), e.visible) - e.visible }
+
+fn Editor.reveal(mut e: Editor) {
+    e.wheel = 0.0
+    let row = e.current()
+    e.top = std.num.min(e.last_top(), std.num.min(e.top, row))
+    if row >= e.top + e.visible { e.top = row + 1 - e.visible }
+}
+
+priv fn Editor.place(mut e: Editor, pos: u64, extend: bool, trailing: bool) {
+    if !extend { e.selection.anchor = pos }
+    e.selection.caret = pos
+    e.trailing = trailing
+    e.goal = .None
+    e.reveal()
+}
+
+fn Editor.jump(mut e: Editor, offset: u64) {
+    e.place(ui.doc.boundary(e.doc.text(), offset, .Before), false, false)
+    e.top = std.num.min(e.current(), e.last_top())
+}
+
+fn Editor.hit(mut e: Editor, index: u64, column: u64, extend: bool) {
+    let row = e.rows[index]
+    let pos = row.start
+    let col: u64 = 0
+    while pos < row.end {
+        let c = std.text.cluster_bounded(e.doc.text(), pos, row.end)
+        let width = if e.doc.text().byte(pos) == 9 { 4 } else { c.width }
+        if col + (width + 1) / 2 > column { break }
+        col += width
+        pos = c.end
+    }
+    e.place(pos, extend, pos == row.end)
+}
+
+fn Editor.apply(mut e: Editor, move edit: ui.doc.Edit) {
+    let rev = e.doc.rev()
+    let .Some(delta) = e.doc.apply(rev, edit) else { return }
+    let at = ui.doc.boundary(e.doc.text(), delta.at + delta.inserted_len, .After)
+    e.selection = ui.doc.Selection { anchor: at, caret: at }
+    e.goal = .None
+    e.trailing = false
+    e.reflow()
+}
+
+fn Editor.insert(mut e: Editor, text: str) {
+    if text.contains("\0") { return }
+    let clean = if e.crlf && text.contains("\n") { text.replace("\r\n", "\n").replace("\n", "\r\n") } else { text.clone() }
+    if clean == e.doc.text()[e.start()..e.end()] {
+        let pos = e.end()
+        e.place(pos, false, false)
+        return
+    }
+    let sel = e.selection
+    e.apply(.Replace { selection: sel, text: move clean })
+}
+
+priv fn side(text: str, at: u64, right: bool, word: bool) -> u64 {
+    let pos = at
+    let seen = false
+    while (right && pos < text.len()) || (!right && pos > 0) {
+        let next = if right { ui.next_utf8_cluster(text, pos, text.len()) } else { ui.prev_utf8_cluster(text, 0, pos) }
+        if !word { return next }
+        let space = std.text.is_whitespace(std.text.decode_char(text, std.num.min(pos, next)).c)
+        if seen && space { break }
+        if !space { seen = true }
+        pos = next
+    }
+    pos
+}
+
+fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let at = e.selection.caret
+    let row = e.current()
+    let line = e.rows[row]
+    let extend = mods.shift
+    match key {
+        .Char { ch } => {
+            if !mods.cmd { return false }
+            if ch == 'a' { e.selection.anchor = 0; e.place(e.doc.len(), true, false) }
+            else if ch == 'z' && !extend { e.apply(.Undo) }
+            else if ch == 'y' || ch == 'z' { e.apply(.Redo) }
+            else { return false }
+        }
+        .Backspace | .Delete => {
+            if e.start() == e.end() {
+                e.selection.anchor = side(e.doc.text(), at, key is .Delete, mods.cmd)
+            }
+            e.insert("")
+        }
+        .Left | .Right => {
+            let right = key is .Right
+            let pos = if !extend && e.start() != e.end() {
+                if right { e.end() } else { e.start() }
+            } else { side(e.doc.text(), at, right, mods.cmd) }
+            e.place(pos, extend, !right)
+        }
+        .Home => e.place(if mods.cmd { 0 } else { line.start }, extend, false)
+        .End => e.place(if mods.cmd { e.doc.len() } else { line.end }, extend, true)
+        .Up | .Down | .PageUp | .PageDown => {
+            let n = if key is .PageUp | .PageDown { e.visible } else { 1 }
+            let dest = if key is .Up | .PageUp { std.num.max(row, n) - n } else { std.num.min(row + n, e.rows.len() - 1) }
+            let text = e.doc.text()
+            let col = e.goal ?? std.text.str_width(expanded(text, line.start, at))
+            e.hit(dest, col, extend)
+            e.goal = .Some(col)
+        }
+        .Enter => e.insert("\n")
+        .Tab => e.insert("\t")
+        .Space => e.insert(" ")
+        _ => return false
+    }
+    true
+}

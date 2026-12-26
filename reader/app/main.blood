@@ -1,0 +1,201 @@
+namespace reader
+
+@derive(Copy, Eq, std.Json)
+enum Mode { Edit, Split, Read }
+
+enum Msg { Scroll(f32), Section(bool), Size(i32), Open(str), Mode(Mode), Outline, Jump(u64, u64),
+    Files, New, OpenFile, Select(u64), CloseTab(u64), SaveAs, Save, Replace, CloseWindow, Window(WindowAction), Cancel, Discard }
+
+struct Tab {
+    editor: Editor
+    path: str = ""
+    draft: u64 = 0
+    mode: Mode = .Read
+    zoom: i32 = 100
+    outline: bool = false
+    follow: Follow = .Page
+    active: Option<u64> = .None
+    preview_focus: bool = false
+    article: Article
+    article_rev: u64 = 0
+    page_y: f32 = 0.0
+    outline_y: f32 = 0.0
+    previous: Option<Position> = .None
+    deadline: u64 = 0
+}
+
+struct Reader {
+    tabs: Vec<Tab>
+    index: u64 = 0
+    drafts: u64 = 0
+    state_dir: str = ""
+    restore: bool = false
+    grid: Grid = Grid { left: INSET, cell: 10.0, height: 24.0, face: ui.Font.body() }
+    jump: Option<u64> = .None
+    dragged_tab: Option<u64> = .None
+    pointer_x: f32 = 0.0
+    pointer_y: f32 = 0.0
+    images_rev: u64 = std.u64.MAX
+    prompt: Prompt = .None
+    save_requested: bool = false
+    destination: str = ""
+    next: Next = .Stay
+    action: WindowAction = .None
+    multiple: bool = false
+    quit: bool = false
+    pictures: Map<str, Option<Picture>>
+    scroll: f32 = 0.0
+    section: Option<bool> = .None
+    url: str = ""
+}
+
+fn Reader.tab(a: Reader) -> view Tab { a.tabs[a.index] }
+
+fn external(url: str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")
+}
+
+fn draw(a: Reader, mut v: ui.View<Msg>) {
+    if !(a.prompt is .None) { confirmation(a, mut v); return }
+    v.col("window", ui.Box { h: .Fill }) { mut v => content(a, mut v) }
+}
+
+fn content(a: Reader, mut v: ui.View<Msg>) {
+    if a.tabs.len() > 1 { tab_strip(a, mut v) }
+    toolbar(a, mut v)
+    let ctrl = ui.Mods { cmd: true }
+    v.key(.Char { ch: '1' }, ctrl, .Mode(.Edit))
+    v.key(.Char { ch: '2' }, ctrl, .Mode(.Split))
+    v.key(.Char { ch: '3' }, ctrl, .Mode(.Read))
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true, shift: true }, .Outline)
+    if a.tab().outline { v.key(.Escape, ui.Mods {}, .Outline) }
+    file_keys(mut v)
+    v.key(.Char { ch: '=' }, ctrl, .Size(10))
+    v.key(.Char { ch: '+' }, ui.Mods { cmd: true, shift: true }, .Size(10))
+    v.key(.Char { ch: '-' }, ctrl, .Size(-10))
+    v.key(.Char { ch: '0' }, ctrl, .Size(0))
+    v.key(.Char { ch: 'w' }, ui.Mods { cmd: true, shift: true }, .CloseWindow)
+    v.key(.Char { ch: 'w' }, ctrl, .CloseTab(a.index))
+    let panes = layout(a.tab().mode, v.width(), v.height(), a.tab().outline, a.tabs.len())
+    let body = v.open_row("body", ui.Box.fill())
+    defer v.end(move body)
+    if a.tab().outline { draw_outline(a, panes.sidebar, mut v) }
+    let across = panes.page.x > panes.sidebar
+    let group = if across { v.open_row("panes", ui.Box.fill()) } else { v.open_col("panes", ui.Box.fill()) }
+    defer v.end(move group)
+    if a.tab().mode != .Read {
+        // An input probe may run before the next frame refreshes the article.
+        let n = if a.tab().article_rev == a.tab().editor.doc.rev() { a.tab().article.ink.len() } else { 0 }
+        draw_source(a.tab().editor, a.grid, panes.source, a.source_focused(), a.tab().article.ink.view_of()[0..n], mut v)
+    }
+    if a.tab().mode == .Edit { return }
+    if a.tab().mode == .Split {
+        let divider = v.style(ui.Style { bg: .Some(rgb(0xd6ccbe)) })
+        v.rect("divider", ui.Box {
+            w: if across { .Fixed(1.0) } else { .Fill }
+            h: if across { .Fill } else { .Fixed(1.0) }
+            style: divider
+        })
+    }
+    draw_preview(a, panes.page, mut v)
+}
+
+fn draw_preview(a: Reader, bounds: ui.Rect, mut v: ui.View<Msg>) {
+    let viewport = bounds.w
+    let em = std.num.clamp(viewport * 0.034, 17.0, 21.0) * a.tab().zoom.to_f32() / 100.0
+    let width = std.num.max(1.0, std.num.min(viewport * 0.84, em * 35.0))
+    let margin = (viewport - width) / 2.0
+    let pad = ui.Insets { top: INSET, bottom: em * 3.0, left: margin, right: margin }
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
+    v.scroll("page", ui.Box { h: .Fill, pad, style: paper }) { mut v =>
+        for i in 0..a.tab().article.blocks.len() {
+            draw_block(mut v, a, a.tab().article.blocks[i], i, width, em)
+        }
+    }
+    if a.source_focused() { return }
+    let plain = ui.Mods {}
+    let ctrl = ui.Mods { cmd: true }
+    let page = bounds.h * 0.88
+    v.key(.PageDown, plain, .Scroll(page))
+    v.key(.PageUp, plain, .Scroll(-page))
+    v.key(.Space, plain, .Scroll(page))
+    v.key(.Space, ui.Mods { shift: true }, .Scroll(-page))
+    v.key(.Up, plain, .Scroll(-em * 2.0))
+    v.key(.Down, plain, .Scroll(em * 2.0))
+    v.key(.Home, plain, .Scroll(-1.0e9))
+    v.key(.End, plain, .Scroll(1.0e9))
+    v.key(.Down, ctrl, .Section(true))
+    v.key(.Up, ctrl, .Section(false))
+}
+
+fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if a.prompt is .Windows {
+        if !(msg is .Window(.Quit) | .CloseWindow | .Cancel) { return move cmds }
+    } else if !(a.prompt is .None | .Files) && !(msg is .Save | .Replace | .Discard | .Cancel) { return move cmds }
+    match move msg {
+        .Scroll(dy) => { a.tabs[a.index].follow = .Page; a.scroll += dy }
+        .Section(next) => { a.tabs[a.index].follow = .Page; a.section = .Some(next) }
+        .Size(step) => a.tabs[a.index].zoom = if step == 0 { 100 } else { std.num.clamp(a.tab().zoom + step, 80, 160) }
+        .Open(url) => a.url = move url
+        .Outline => {
+            a.tabs[a.index].outline = !a.tab().outline
+            a.tabs[a.index].active = .None
+        }
+        .Jump(index, rev) => if rev == a.tab().editor.doc.rev() && index < a.tab().article.headings.len() {
+            a.tabs[a.index].follow = .Chosen(index)
+            if a.tab().mode != .Read {
+                a.tabs[a.index].editor.jump(a.tab().article.headings[index].offset)
+                a.tabs[a.index].preview_focus = false
+            }
+            if a.tab().mode != .Edit { a.jump = .Some(a.tab().article.headings[index].block) }
+        }
+        .Mode(mode) => {
+            if a.tab().mode == .Edit && mode != .Edit { a.restore = true }
+            a.tabs[a.index].follow = if mode == .Read { .Page } else { .Caret }
+            a.tabs[a.index].mode = mode
+            a.tabs[a.index].preview_focus = false
+            a.tabs[a.index].editor.dragging = false
+        }
+        .Files => a.prompt = .Files
+        .New => { a.cancel(); a.next = .New }
+        .OpenFile => a.prompt = .Choose(.Open)
+        .Select(i) => a.next = .Select(i)
+        .CloseTab(i) => a.next = .Close(i)
+        .SaveAs => a.prompt = .Choose(.Save)
+        .Save => if a.prompt is .None | .Files | .Close {
+            if a.prompt is .Files { a.prompt = .None }
+            a.save_requested = a.tab().path.is_empty() || a.tab().editor.dirty()
+        }
+        .Replace => if a.prompt is .Conflict | .ReplaceFile { a.save_requested = true }
+        .CloseWindow => a.request_quit()
+        .Window(op) => { a.cancel(); a.action = op }
+        .Cancel => { a.quit = false; a.cancel() }
+        .Discard => if a.prompt is .Close { a.prompt = .None }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Portal, Desktop } {
+        let args = std.os.args()
+        if !args.is_empty() && args[0] == "--help" {
+            std.sys.Stdio.eprintln("Usage: bloodletter [FILE.md ...]")
+            return 0
+        }
+        let status = Desktop.start(std.text.join(args, "\0"))
+        defer Desktop.stop()
+        if status > 0 { return 0 }
+        if status < 0 { std.sys.Stdio.eprintln("Couldn’t contact the running Blood Letter window."); return 1 }
+        let dir = state_folder()
+        let tabs: Vec<Tab> = []
+        for arg in args {
+            if open_document(mut tabs, arg).is_none() {
+                std.sys.Stdio.eprintln("Couldn't open $arg as UTF-8 text.")
+            }
+        }
+        if args.is_empty() { tabs.push(Tab.document("", "", 1)) }
+        if tabs.is_empty() { return 1 }
+        for tab in mut tabs { tab.resume(dir) }
+        run(move tabs, move dir)
+    }
+}

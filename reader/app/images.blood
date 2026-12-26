@@ -1,0 +1,83 @@
+namespace reader
+
+@derive(Copy)
+struct Picture {
+    id: ui.ImageId
+    width: f32
+    height: f32
+}
+
+// Decode before checking path components. Never allow a URL, an absolute
+// path, a parent traversal, or a symlink to select a file outside the article.
+fn image_path(dest: str) -> Option<str> {
+    let path = ""
+    std.url.decode_segment(dest, mut path) catch { std.Malformed { .. } => { return .None } }
+    if path.contains(":") || path.contains("\0") || path.contains("\\") { return .None }
+    for part in path.split("/") {
+        if part.is_empty() || part == ".." { return .None }
+    }
+    let ext = std.text.ascii_lower_str(std.path.extension(path) ?? "")
+    if !(ext is "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") { return .None }
+    .Some(move path)
+}
+
+fn read_image(folder: str, path: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Fs } {
+    let dir = std.os.DirFd.open_dir(folder) ?? { return .None }
+    let parts = path.split("/")
+    for i in 0..parts.len() - 1 {
+        let child = dir.open_dir_at_nofollow(parts[i]) ?? {
+            std.os.DirFd.close_quiet(move dir)
+            return .None
+        }
+        std.os.DirFd.close_quiet(move dir)
+        dir = move child
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(parts[parts.len() - 1], flags, 0) ?? { return .None }
+    defer std.os.close_quiet(move fd)
+    .Some(std.sys.Fs.read_regular_bounded_fd(fd, 16_777_216) ?? { return .None })
+}
+
+fn upload(mut win: ui.Window, folder: str, path: str) -> Option<Picture>
+    needs { std.os.Libc, std.sys.Fs, ui.WindowHost } {
+    let bytes = read_image(folder, path)?
+    let ext = std.text.ascii_lower_str(std.path.extension(path) ?? "")
+    let (id, w, h) = if ext == "svg" {
+        let art = svg.render(bytes.view_of(), 0, 0) ?? { return .None }
+        (win.upload_image(art.pixels.view_of(), art.width, art.height), art.width, art.height)
+    } else {
+        let art = image.decode(bytes.view_of(), image.Caps { max_pixels: 16_777_216 }) ?? { return .None }
+        (win.upload_image(art.pixels.view_of(), art.w.to_u64(), art.h.to_u64()), art.w.to_u64(), art.h.to_u64())
+    }
+    if id.is_none() || w == 0 || h == 0 { return .None }
+    .Some(Picture { id, width: w.to_f32(), height: h.to_f32() })
+}
+
+// Keep decoded textures across edits. Release only destinations that disappeared.
+fn Reader.sync_images(mut a: Reader, mut win: ui.Window, folder: str)
+    needs { std.os.Libc, std.sys.Fs, ui.WindowHost } {
+    let pictures = Map.new<str, Option<Picture>>()
+    for block in a.tabs[a.index].article.blocks {
+        for cell in block.cells {
+            for run in cell.runs {
+                if run.image_path.is_empty() || pictures.contains(run.image_path) { continue }
+                let picture = a.pictures.remove(run.image_path) ?? {
+                    let .Some(path) = image_path(run.image_path) else { continue }
+                    upload(mut win, folder, path)
+                }
+                pictures.insert(run.image_path.clone(), picture)
+            }
+        }
+    }
+    a.clear_images(mut win)
+    a.pictures = move pictures
+}
+
+fn Reader.clear_images(mut a: Reader, mut win: ui.Window) needs { ui.WindowHost } {
+    a.pictures.for_each { _, picture =>
+        if picture is .Some(p) { win.release_image(p.id) }
+    }
+    a.pictures = Map.new()
+    a.images_rev = std.u64.MAX
+}

@@ -1,0 +1,195 @@
+namespace reader
+
+const TAB_HEIGHT: f32 = 38.0
+
+fn Tab.document(path: str, text: str, draft: u64 = 0) -> Tab {
+    let blank = path.is_empty()
+    Tab {
+        path: path.clone(), draft, editor: Editor.new(text), article: parse(text)
+        mode: if blank { .Edit } else { .Read }, follow: if blank { .Caret } else { .Page }
+    }
+}
+
+fn Tab.title(t: Tab) -> str {
+    if !t.path.is_empty() { return std.path.file_name(t.path) ?? t.path.clone() }
+    if t.draft > 1 { "Untitled ${t.draft}" } else { "Untitled" }
+}
+
+// Include just enough of the parent path to distinguish equal filenames.
+fn Reader.tab_name(a: Reader, index: u64) -> str {
+    let name = a.tabs[index].title()
+    let path = a.tabs[index].path
+    if path.is_empty() || a.tabs.len() == 1 { return move name }
+    let parent = std.path.parent(path) ?? ""
+    while !parent.is_empty() {
+        let suffix = "/$name"
+        let duplicate = for i in 0..a.tabs.len() {
+            if i != index && a.tabs[i].path.ends_with(suffix) { break true }
+        } else { false }
+        if !duplicate { break }
+        let folder = std.path.file_name(parent) ?? { return path.clone() }
+        name = "$folder/$name"
+        parent = std.path.parent(parent) ?? ""
+    }
+    move name
+}
+
+fn open_index(tabs: Vec<Tab>, path: str) -> Option<u64> {
+    if path.is_empty() { return .None }
+    tabs.find_index { t => t.path == path }
+}
+
+fn Reader.neighbor(a: Reader, forward: bool) -> u64 {
+    if forward { (a.index + 1) % a.tabs.len() }
+    else if a.index == 0 { a.tabs.len() - 1 }
+    else { a.index - 1 }
+}
+
+// Only the visible document needs a scene and GPU textures. Keep source
+// history, the parse and the two scroll offsets with the document.
+fn Reader.activate(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost } {
+    a.index = i
+    a.dragged_tab = .None
+    a.clear_images(mut win)
+    a.jump = .None
+    a.section = .None
+    a.scroll = 0.0
+    let size = scene.vp()
+    scene = ui.Scene.open<Msg>(256, size.w, size.h)
+    a.restore = true
+    if a.tab().mode != .Read { a.resize_source(win, scene) }
+}
+
+fn Reader.select(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost } {
+    if i == a.index || i >= a.tabs.len() { return }
+    a.tabs[a.index].editor.dragging = false
+    a.activate(i, mut win, mut scene)
+}
+
+fn Reader.add(mut a: Reader, move tab: Tab, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost } {
+    tab.zoom = a.tab().zoom
+    tab.outline = a.tab().outline
+    a.cancel()
+    a.tabs.push(move tab)
+    a.select(a.tabs.len() - 1, mut win, mut scene)
+}
+
+fn Reader.close_tab(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost } {
+    if i >= a.tabs.len() { return }
+    if a.tabs[i].editor.dirty() {
+        a.select(i, mut win, mut scene)
+        a.prompt = .Close
+        a.next = .Remove
+    } else { a.remove_tab(i, mut win, mut scene) }
+}
+
+fn Reader.remove_tab(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost } {
+    if a.tabs.len() == 1 { a.quit = true; return }
+    let _ = a.tabs.try_remove(i)
+    if a.index == i {
+        a.activate(std.num.min(i, a.tabs.len() - 1), mut win, mut scene)
+    } else {
+        if i < a.index { a.index -= 1 }
+        if a.tabs.len() == 1 && a.tab().mode != .Read { a.resize_source(win, scene) }
+    }
+}
+
+fn Reader.request_quit(mut a: Reader) {
+    a.cancel()
+    a.tabs[a.index].editor.dragging = false
+    a.next = .Quit(a.tabs.len() - 1)
+    if a.tab().editor.dirty() { a.prompt = .Close }
+}
+
+// Review each dirty tab once, starting with the current tab. Discard is
+// provisional until the last confirmation so Cancel never loses edits.
+fn Reader.review(mut a: Reader, remaining: u64, mut win: ui.Window, mut scene: ui.Scene<Msg>)
+    needs { ui.WindowHost } {
+    for step in 0..remaining {
+        let i = (a.index + step + 1) % a.tabs.len()
+        if !a.tabs[i].editor.dirty() { continue }
+        a.select(i, mut win, mut scene)
+        a.next = .Quit(remaining - step - 1)
+        a.prompt = .Close
+        return
+    }
+    a.quit = true
+}
+
+priv fn tab_label(title: str, face: ui.Font, width: f32, mut v: ui.View<Msg>) -> str {
+    if v.measure_text(title, face) <= width { return title.clone() }
+    let limit = width - v.measure_text("…", face)
+    let end: u64 = 0
+    while end < title.len() {
+        let next = ui.next_utf8_cluster(title, end, title.len())
+        if v.measure_text(title[0..next], face) > limit { break }
+        end = next
+    }
+    "${title[0..end]}…"
+}
+
+fn tab_strip(a: Reader, mut v: ui.View<Msg>) {
+    let n = a.tabs.len()
+    let room = std.num.max(1.0, v.width() - 52.0)
+    let overflow = room < n.to_f32() * 120.0
+    let available = if overflow { room - 64.0 } else { room }
+    let count = if overflow { std.num.max(1.0, available / 120.0).to_u64() } else { n }
+    let first = std.num.min(n - count, std.num.max(a.index, count / 2) - count / 2)
+    let width = std.num.clamp(available / count.to_f32() - 3.0, 58.0, 208.0)
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xeee7db)) })
+    let ink = v.style(ui.Style { font: font(ui.FACE_MEDIUM, 18.0), bg: .Some(rgb(0xeee7db)), color: .Some(rgb(0x6f5546)) })
+    v.row("tabs", ui.Box { h: .Fixed(TAB_HEIGHT), gap: 3.0, pad: ui.Insets.xy(8.0, 4.0), style: paper }) { mut v =>
+        if overflow { v.button_box("prev", "‹", .Fixed(29.0), .Fill, ink, .Select(a.neighbor(false))) }
+        for i in first..first + count {
+            let tab = a.tabs[i]
+            let active = i == a.index
+            let face = font(if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, 14.0)
+            let name = a.tab_name(i)
+            let title = if tab.editor.dirty() { "● $name" } else { move name }
+            let label = tab_label(title, face, width - 53.0, mut v)
+            let fill = rgb(if active { 0xfcf9f1 } else { 0xe5ddcf })
+            let close = v.style(ui.Style { font: font(ui.FACE_MEDIUM, 17.0), bg: .Some(fill), color: .Some(rgb(0x6f5546)) })
+            let text = v.style(ui.Style { font: face, bg: .Some(fill), color: .Some(rgb(if active { 0x903826 } else { 0x51473f })) })
+            let background = v.style(ui.Style { bg: .Some(fill), radius: 6.0 })
+            v.row_ix(i, ui.Box { w: .Fixed(width), h: .Fill, style: background, pad: ui.Insets { left: 6.0, right: 4.0 } }) { mut v =>
+                v.button_box("select", label, .Fill, .Fill, text, .Select(i))
+                v.button_box("close", "×", .Fixed(28.0), .Fill, close, .CloseTab(i))
+            }
+        }
+        if overflow { v.button_box("next", "›", .Fixed(29.0), .Fill, ink, .Select(a.neighbor(true))) }
+        v.button_box("new", "+", .Fixed(30.0), .Fill, ink, .New)
+    }
+}
+
+// A tab label owns the drag only until release. Let normal button routing
+// handle clicks, the close button, and releases inside the window.
+fn Reader.tab_drag(mut a: Reader, scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) {
+    if ev.kind == ui.engine.EV_BLUR || !(a.prompt is .None) || a.tabs.len() < 2 {
+        a.dragged_tab = .None
+        return
+    }
+    if ev.kind == ui.engine.EV_DOWN {
+        a.dragged_tab = .None
+        if a.pointer_y >= TAB_HEIGHT || !(ui.engine.button_from_mods(ev.mods) is .Left) { return }
+        let strip = ui.key("window").child("tabs")
+        for i in 0..a.tabs.len() {
+            if scene.rect_of(strip.index(i).child("select")) is .Some(r) && r.contains(a.pointer_x, a.pointer_y) {
+                a.dragged_tab = .Some(i)
+                return
+            }
+        }
+    }
+    if ev.kind == ui.engine.EV_UP && a.dragged_tab is .Some(i) {
+        a.dragged_tab = .None
+        let size = scene.vp()
+        if a.pointer_x < 0.0 || a.pointer_x >= size.w || a.pointer_y < 0.0 || a.pointer_y >= size.h {
+            a.next = .Select(i)
+            a.action = .Detach
+        }
+    }
+}

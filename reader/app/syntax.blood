@@ -1,0 +1,162 @@
+namespace reader
+
+// These colors are indexed by original UTF-8 byte offsets. Container events
+// can overlap their children, which refine the color of the same source bytes.
+@derive(Copy, Eq)
+enum Ink { Plain, Heading, Marker, Emphasis, Code, Link, Quote, Checked }
+
+fn Ink.color(ink: Ink) -> u32 {
+    match ink {
+        .Plain => 0x312c29
+        .Heading => 0x922f22
+        .Marker => 0xad4329
+        .Emphasis => 0x773a82
+        .Code => 0x11685f
+        .Link => 0x245b91
+        .Quote => 0x765637
+        .Checked => 0x377342
+    }
+}
+
+priv fn paint(mut ink: Vec<Ink>, start: u64, end: u64, color: Ink) {
+    for i in start..end { ink[i] = color }
+}
+
+priv fn run_end(s: [u8], at: u64, end: u64) -> u64 {
+    let i = at + 1
+    while i < end && s[i] == s[at] { i += 1 }
+    i
+}
+
+// Backticks inside a code span are literal unless the run lengths match.
+priv fn code_end(s: [u8], start: u64, after: u64, end: u64) -> Option<u64> {
+    let i = after
+    while i < end {
+        i = std.bytes.find_byte(s, i, end, '`')
+        if i == end { break }
+        let next = run_end(s, i, end)
+        if next - i == after - start { return .Some(next) }
+        i = next
+    }
+    .None
+}
+
+priv fn destination_end(s: [u8], at: u64, end: u64) -> Option<u64> {
+    let open = s[at]
+    let close: u8 = if open == '(' { ')' } else { ']' }
+    let depth: u64 = 1
+    let i = at + 1
+    while i < end {
+        let b = s[i]
+        if b == '\\' { i += 2; continue }
+        if b == open { depth += 1 }
+        if b == close {
+            depth -= 1
+            if depth == 0 { return .Some(i + 1) }
+        }
+        if b == 10 || b == 13 { break }
+        i += 1
+    }
+    .None
+}
+
+// Inline events lack source positions and may contain decoded text. Walk
+// delimiters in the raw paragraph so escapes, entities and tabs stay intact.
+priv fn inline_ink(mut ink: Vec<Ink>, s: [u8], span: md.Span, table: bool) {
+    let end = span.end
+    let i = span.start
+    let label = end
+    // Independent openers keep an unfinished italic span from hiding bold text.
+    let open: [u64; 8] = [end, end, end, end, end, end, end, end]
+    while i < end {
+        let b = s[i]
+        if b == '\\' { i += 2; continue }
+        if b == '`' {
+            let after = run_end(s, i, end)
+            if code_end(s, i, after, end) is .Some(stop) {
+                paint(mut ink, i, stop, .Code)
+                i = stop
+            } else { i = after }
+            continue
+        }
+        if b == '<' {
+            let stop = i + 1
+            while stop < end && s[stop] > 32 && s[stop] != '>' && s[stop] != '<' { stop += 1 }
+            if stop < end && s[stop] == '>' && md.is_angle_autolink(s[i + 1..stop]) {
+                paint(mut ink, i, stop + 1, .Link)
+                i = stop + 1
+                continue
+            }
+        }
+        if b == '[' { label = i }
+        if b == ']' && label < i {
+            if i + 1 < end && (s[i + 1] == '(' || s[i + 1] == '[')
+                && destination_end(s, i + 1, end) is .Some(stop) {
+                let image = label > span.start && s[label - 1] == '!'
+                let start = if image { label - 1 } else { label }
+                paint(mut ink, start, label + 1, .Marker)
+                paint(mut ink, label + 1, i, if image { .Code } else { .Link })
+                paint(mut ink, i, i + 2, .Marker)
+                paint(mut ink, i + 2, stop - 1, .Code)
+                ink[stop - 1] = .Marker
+                i = stop
+                label = end
+                continue
+            }
+            label = end
+        }
+        if b == '*' || b == '_' || b == '~' {
+            let next = run_end(s, i, end)
+            let left = i > span.start && s[i - 1] > 32
+            let right = next < end && s[next] > 32
+            let internal = b == '_' && left && right && std.text.is_ascii_alnum(s[i - 1]) && std.text.is_ascii_alnum(s[next])
+            let count = next - i
+            if !internal && count <= (if b == '~' { 2 } else { 3 }) {
+                let slot = (if b == '*' { 0 } else if b == '_' { 3 } else { 6 }) + count - 1
+                if left && open[slot] < i {
+                    for j in open[slot]..next {
+                        if ink[j] is .Plain | .Quote { ink[j] = .Emphasis }
+                    }
+                    open[slot] = end
+                } else if right { open[slot] = i }
+            }
+            i = next
+            continue
+        }
+        if (table && b == '|') || (b == '>' && ink[i] is .Quote) { ink[i] = .Marker }
+        i += 1
+    }
+}
+
+fn highlight(mut ink: Vec<Ink>, source: [u8], span: md.Span, block: md.Block, quoted: bool) {
+    let start = span.start
+    let end = span.end
+    if start >= end { return }
+    match block {
+        .Heading { .. } => paint(mut ink, start, end, .Heading)
+        .Code { .. } | .Raw { .. } => paint(mut ink, start, end, .Code)
+        .Rule => paint(mut ink, start, end, .Marker)
+        .Quote { .. } => {
+            while start < end && (source[start] == '>' || source[start] <= 32) {
+                ink[start] = .Marker
+                start += 1
+            }
+        }
+        .Item { task, .. } => {
+            let i = start
+            while i < end && source[i] <= 32 { i += 1 }
+            while i < end && std.text.is_ascii_digit(source[i]) { i += 1 }
+            if i < end { i += 1 }
+            if !(task is .None) {
+                while i < end && source[i] <= 32 { i += 1 }
+                if i + 3 <= end && source[i] == '[' { i += 3 }
+            }
+            paint(mut ink, start, i, if task is .Checked { .Checked } else { .Marker })
+        }
+        .Para { .. } | .Table { .. } => {
+            if quoted { paint(mut ink, start, end, .Quote) }
+            inline_ink(mut ink, source, span, block is .Table { .. })
+        }
+        _ => ()
+    }
+}

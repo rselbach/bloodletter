@@ -1,0 +1,139 @@
+namespace reader
+
+const BAR: f32 = 46.0
+const INSET: f32 = 16.0
+
+fn expanded(text: str, start: u64, end: u64) -> str {
+    text[start..end].clone().replace("\t", "    ")
+}
+
+@derive(Copy)
+struct Grid {
+    left: f32
+    cell: f32
+    height: f32
+    face: ui.Font
+}
+
+fn grid(width: f32, zoom: i32, win: ui.Window) -> Grid needs { ui.WindowHost } {
+    let size = 16.0 * zoom.to_f32() / 100.0
+    let face = font(ui.FACE_MONO, size)
+    let cell = win.host_text().line(face, std.bytes.of_str("M"), 0, 1).w
+    let left = std.num.max(INSET, (width - 84.0 * cell) / 2.0)
+    Grid { left, cell: std.num.max(cell, 1.0), height: size * 1.5, face }
+}
+
+fn Editor.resize(mut e: Editor, g: Grid, bounds: ui.Rect) {
+    let cols = std.num.max(1.0, (bounds.w - g.left * 2.0) / g.cell).to_u64()
+    let rows = std.num.max(1.0, (bounds.h - INSET * 2.0) / g.height).to_u64()
+    // Opening the outline rewraps the text. Keep a manually scrolled view
+    // anchored to the same source byte when the caret is offscreen.
+    let caret = e.current()
+    let anchor: Option<u64> = if !e.rows.is_empty() && (caret < e.top || caret >= e.top + e.visible) {
+        .Some(e.rows[e.top].start)
+    } else { .None }
+    if cols != e.columns || e.rows.is_empty() {
+        e.columns = cols
+        e.visible = rows
+        e.reflow()
+    } else if e.visible != rows {
+        e.visible = rows
+        e.reveal()
+    }
+    if e.initial_top is .Some(start) { anchor = .Some(start); e.initial_top = .None }
+    if anchor is .Some(pos) { e.top = std.num.min(e.row_at(pos), e.last_top()) }
+}
+
+// Paint whole graphemes in the same face used by the caret and hit testing.
+// Only expand tabs after slicing the original, unwrapped source.
+priv fn draw_line(text: str, row: Row, ink: [Ink], g: Grid, mut v: ui.View<Msg>) {
+    v.row("line", ui.Box { h: .Fill, align: .Center }) { mut v =>
+        let pos = row.start
+        while pos < row.end {
+            let tone = if pos < ink.len() { ink[pos] } else { Ink.Plain }
+            let start = pos
+            pos = ui.next_utf8_cluster(text, pos, row.end)
+            while pos < row.end && (pos >= ink.len() || ink[pos] == tone) {
+                pos = ui.next_utf8_cluster(text, pos, row.end)
+            }
+            let style = v.style(ui.Style { font: g.face, color: .Some(rgb(tone.color())) })
+            let run = expanded(text, start, pos)
+            v.text_box("$start", run, .Fixed(v.measure_text(run, g.face)), .Fill, style)
+        }
+    }
+}
+
+fn draw_source(e: Editor, g: Grid, bounds: ui.Rect, focused: bool, ink: [Ink], mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: g.left, top: INSET, right: g.left }
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
+    let highlight = v.style(ui.Style { bg: .Some(rgb(0xf3d4be)) })
+    let caret = v.style(ui.Style { bg: .Some(rgb(0x993a26)) })
+    let active = e.current()
+    v.col("source", ui.Box { w: .Fixed(bounds.w), h: .Fixed(bounds.h), pad, style: paper }) { mut v =>
+        for i in e.top..std.num.min(e.rows.len(), e.top + e.visible) {
+            let row = e.rows[i]
+            let selected = e.start() < e.end() && e.start() <= row.end && e.end() > row.start
+            v.stack_ix(i, ui.Box { h: .Fixed(g.height) }) { mut v =>
+                if selected || (focused && i == active && e.start() == e.end()) {
+                    let start = std.num.clamp(e.start(), row.start, row.end)
+                    let x = v.measure_text(expanded(e.doc.text(), row.start, start), g.face)
+                    let width = if selected {
+                        let end = std.num.min(row.end, e.end())
+                        let extra = if e.end() > row.end { g.cell } else { 0.0 }
+                        v.measure_text(expanded(e.doc.text(), row.start, end), g.face) + extra - x
+                    } else { 2.0 }
+                    v.row("mark", ui.Box { h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
+                        v.rect("ink", ui.Box { h: .Fill, w: .Fixed(width), style: if selected { highlight } else { caret } })
+                    }
+                }
+                draw_line(e.doc.text(), row, ink, g, mut v)
+            }
+        }
+    }
+}
+
+fn Editor.input(mut e: Editor, win: ui.Window, g: Grid, bounds: ui.Rect, ev: ui.engine.HostEvent) -> bool needs { ui.WindowHost } {
+    let mods = ui.engine.mac_mods(ev.mods)
+    if ev.kind == ui.engine.EV_TEXT {
+        e.insert(std.text.from_scalar(ev.b.to_u32()))
+        return true
+    }
+    if ev.kind == ui.engine.EV_COMMIT {
+        if win.event_input(ev, 0.0, 0.0) is .Some(.Commit { text, .. }) { e.insert(text) }
+        return true
+    }
+    if ev.kind == ui.engine.EV_KEY {
+        let key = ui.engine.mac_key(ev.a)
+        if mods.cmd && key is .Char { ch } {
+            if ch == 'c' || ch == 'x' {
+                if e.start() < e.end() && win.clipboard_write(e.doc.text()[e.start()..e.end()]) && ch == 'x' {
+                    e.insert("")
+                }
+                return true
+            }
+            if ch == 'v' {
+                if win.clipboard_read() is .Some(text) { e.insert(text) }
+                return true
+            }
+        }
+        return e.key(key, mods)
+    }
+    if ev.kind == ui.engine.EV_SCROLL {
+        e.wheel -= ev.b.to_f32() / (16.0 * g.height)
+        let lines = e.wheel.to_i64().to_f32()
+        e.wheel -= lines
+        e.top = std.num.clamp(e.top.to_f32() + lines, 0.0, e.last_top().to_f32()).to_u64()
+        return true
+    }
+    if ev.kind == ui.engine.EV_BLUR { e.dragging = false }
+    let down = ev.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(ev.mods) is .Left
+    let y = ev.b.to_f32() / 16.0
+    if (down && y >= bounds.y) || (e.dragging && (ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP)) {
+        e.dragging = ev.kind != ui.engine.EV_UP
+        let row = std.num.clamp(e.top.to_f32() + (y - bounds.y - INSET) / g.height, 0.0, (e.rows.len() - 1).to_f32()).to_u64()
+        let col = std.num.max(0.0, (ev.a.to_f32() / 16.0 - bounds.x - g.left) / g.cell + 0.5).to_u64()
+        e.hit(row, col, !down || mods.shift)
+        return true
+    }
+    false
+}

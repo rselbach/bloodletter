@@ -1,0 +1,90 @@
+namespace reader
+
+struct Frame {
+    a: Reader
+    win: ui.Window
+    scene: ui.Scene<Msg>
+    cache: FrameCache = FrameCache {}
+}
+
+struct FrameCache {
+    current: str = ""
+    title: str = ""
+    count_tabs: u64 = 0
+    draft: u64 = 0
+    folder: str = ""
+    outline: bool = false
+    focused: bool = false
+}
+
+fn Frame.new(move win: ui.Window, move tabs: Vec<Tab>, dir: str) -> Frame needs { ui.WindowHost } {
+    let scene = ui.Scene.open<Msg>(256, 960.0, 820.0)
+    let a = Reader { tabs: move tabs, state_dir: dir.clone(), restore: true, pictures: Map.new() }
+    if a.tab().mode != .Read { a.resize_source(win, scene) }
+    Frame { win: move win, a: move a, scene: move scene }
+}
+
+fn Frame.close(mut f: Frame) needs { ui.WindowHost } {
+    f.a.clear_images(mut f.win)
+    f.win.close()
+}
+
+fn Frame.advance(mut f: Frame) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    f.a.advance(mut f.win, mut f.scene)
+    f.scene.invalidate()
+}
+
+fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: FrameCache,
+    mut events: buf<ui.engine.HostEvent>, wait: u64)
+    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    if cache.current != a.tab().path || cache.draft != a.tab().draft || cache.count_tabs != a.tabs.len() {
+        cache.current = a.tab().path.clone()
+        cache.draft = a.tab().draft
+        cache.count_tabs = a.tabs.len()
+        let title = a.tab_name(a.index)
+        cache.title = "$title — Blood Letter"
+        let _ = win.set_title(cache.title)
+        cache.folder = std.path.parent(cache.current) ?? ""
+    }
+    let anchor: Option<PageAnchor> = if cache.outline != a.tab().outline && a.tab().mode != .Edit {
+        page_anchor(scene, a.tab().article.blocks.len())
+    } else { .None }
+    cache.outline = a.tab().outline
+    if a.refresh_content(mut win, cache.folder) { scene.invalidate() }
+    let kind = scene.step_host_with(a, mut win, draw)
+    if !(kind is ui.engine.FrameKind.Idle) || win.has_pending_submit() {
+        let _ = win.present(mut scene, kind, scene.wants_frame())
+    }
+    if a.restore { a.restore_view(mut scene) }
+    else if anchor is .Some(position) { restore_page(mut a, mut scene, position) }
+    if a.prompt is .None && !(kind is ui.engine.FrameKind.Idle) {
+        if a.tab().outline { track_outline(mut a, mut scene) }
+        a.remember_view(scene)
+    }
+    a.checkpoint(false)
+    let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+    let count = win.poll_window(wait, mut into, mut scene, ui.OutlineText {})
+    for i in 0..count {
+        if events[i].kind == ui.engine.EV_FOCUS { cache.focused = true }
+        let waiting = a.prompt is .Waiting(_)
+        let reviewing = a.next is .Quit(_) || a.prompt is .Reviewing
+        route(mut a, mut win, mut scene, events[i])
+        if waiting && !(a.prompt is .Waiting(_)) { Portal.cancel() }
+        if a.save_requested || (a.prompt is .None && !(a.next is .Stay)) {
+            a.advance(mut win, mut scene)
+            scene.invalidate()
+        }
+        if !(a.action is .None) || (a.quit && !(a.prompt is .Reviewing)) { break }
+        if reviewing && !a.quit && a.next is .Stay { break }
+    }
+    navigate(mut a, mut scene)
+    if external(a.url) {
+        let cmd = std.sys.command("xdg-open")
+        std.sys.arg(mut cmd, a.url)
+        a.url = ""
+        let _ = std.sys.Process.run(cmd) ?? {
+            std.sys.Stdio.eprintln("Blood Letter couldn't open this link.")
+            return
+        }
+    }
+}

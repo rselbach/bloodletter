@@ -1,3 +1,39 @@
+ifeq ($(shell uname -s),Linux)
+.PHONY: app test
+app: reader/pkg/ui/package.blood
+	cd reader && blood build reader.main -o ../bloodletter
+
+test: reader/pkg/ui/package.blood
+	BLOOD_TOOLCHAIN=0.0.22 blood pkg fetch
+	BLOOD_TOOLCHAIN=0.0.22 blood test
+	cd reader && blood test app/
+
+PREFIX ?= $(HOME)/.local
+archive := bloodletter-linux-$(shell uname -m)
+
+.PHONY: install uninstall dist
+install dist: app
+	@set -eu; \
+	  tmp=$$(mktemp -d); \
+	  trap 'rm -rf "$$tmp"' EXIT; \
+	  dir="$$tmp/$(archive)"; \
+	  mkdir "$$dir"; \
+	  cp linux/install linux/blood-letter.desktop linux/LICENSE.* bloodletter "$$dir/"; \
+	  cp assets/transparent.png "$$dir/blood-letter.png"; \
+	  cp /usr/local/lib/libwgpu_native.so "$$dir/"; \
+	  patchelf --set-rpath '$$ORIGIN/../lib/bloodletter' "$$dir/bloodletter"; \
+	  if [ "$@" = dist ]; then \
+	    tar -czf "$(archive).tar.gz" -C "$$tmp" "$(archive)"; \
+	  else \
+	    PREFIX="$(PREFIX)" DESTDIR="$(DESTDIR)" "$$dir/install"; \
+	  fi
+
+uninstall:
+	PREFIX="$(PREFIX)" DESTDIR="$(DESTDIR)" linux/install uninstall
+
+reader/pkg/ui/package.blood:
+	scripts/reader-deps
+else
 bundle := Blood Letter.app
 contents := $(bundle)/Contents
 updates := $(contents)/PlugIns/Updates.bundle
@@ -42,3 +78,4 @@ test:
 	  "$${tmp}/state_tests" "$${tmp}/state.sqlite3"; \
 	  $(swift) updates/Feed.swift updates/Installer.swift update_tests.swift -o "$${tmp}/update_tests"; \
 	  "$${tmp}/update_tests"
+endif

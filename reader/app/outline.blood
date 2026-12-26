@@ -1,0 +1,161 @@
+namespace reader
+
+// Wheel scrolling is independent of focus. A clicked heading may be too
+// near the end to scroll to the top, so keep it selected until navigation.
+@derive(Copy)
+enum Follow { Page, Top, Caret, Chosen(u64) }
+
+fn body_id() -> ui.Id { ui.key("window").child("body") }
+fn page_id() -> ui.Id { body_id().child("panes").child("page") }
+
+fn draw_outline(a: Reader, width: f32, mut v: ui.View<Msg>) {
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xf2ede3)) })
+    let selected = v.style(ui.Style { bg: .Some(rgb(0xead8c8)), radius: 5.0 })
+    let pad = ui.Insets.xy(8.0, 12.0)
+    v.scroll("outline", ui.Box { w: .Fixed(width), h: .Fill, gap: 2.0, pad, style: paper }) { mut v =>
+        if a.tab().article.headings.is_empty() {
+            v.text("empty", "No headings", v.style(ui.Style { color: .Some(rgb(0x71675e)) }))
+        }
+        for i in 0..a.tab().article.headings.len() {
+            let h = a.tab().article.headings[i]
+            let current = a.tab().active == .Some(i)
+            let indent = (h.level - 1).to_f32() * std.num.min(12.0, width * 0.05)
+            let inset = ui.Insets { top: 7.0, bottom: 7.0, left: 8.0 + indent, right: 8.0 }
+            let face = if current || h.level == 1 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+            let style = v.style(ui.Style {
+                font: font(face, 14.0)
+                color: .Some(rgb(if current { 0x862f21 } else { 0x433a34 }))
+            })
+            v.col_ix(i, ui.Box { pad: inset, style: if current { selected } else { ui.StyleId.none() } }) { mut v =>
+                v.text_box("title", h.label, .Fill, .Hug, style)
+            }
+            v.on_click(.Jump(i, a.tab().article_rev))
+        }
+    }
+}
+
+priv fn heading_delta(scene: ui.Scene<Msg>, block: u64) -> Option<f32> {
+    let page = page_id()
+    let bounds = scene.rect_of(page)?
+    // The outer row includes the gap after the previous paragraph.
+    let rect = scene.rect_of(page.index(block).index(0))?
+    .Some(rect.y - bounds.y - INSET)
+}
+
+fn section_delta(scene: ui.Scene<Msg>, headings: Vec<Heading>, next: bool) -> f32 {
+    let delta: f32 = 0.0
+    for h in headings {
+        if heading_delta(scene, h.block) is .Some(y) {
+            if next && y > 2.0 { return y }
+            if !next && y < -2.0 { delta = y }
+        }
+    }
+    delta
+}
+
+priv fn scroll_by(mut a: Reader, mut scene: ui.Scene<Msg>, bounds: ui.Rect, dy: f32) {
+    if dy == 0.0 { return }
+    let wheel = ui.Input.Wheel { x: bounds.x + bounds.w * 0.5, y: bounds.y + bounds.h * 0.5, dy }
+    scene.input_with(mut a, wheel, draw, on)
+}
+
+// Toggling the sidebar changes wrapping above the viewport. Keep the
+// first visible block at the same distance from the top of the preview.
+@derive(Copy)
+struct PageAnchor { block: ui.Id, y: f32 }
+
+fn page_anchor(scene: ui.Scene<Msg>, count: u64) -> Option<PageAnchor> {
+    let page = page_id()
+    if scene.scroll_of(page) == 0.0 { return .None }
+    let bounds = scene.rect_of(page)?
+    let lo: u64 = 0
+    let hi = count
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let rect = scene.rect_of(page.index(mid))?
+        if rect.bottom() <= bounds.y + INSET { lo = mid + 1 } else { hi = mid }
+    }
+    let block = page.index(lo)
+    let rect = scene.rect_of(block)?
+    .Some(PageAnchor { block, y: rect.y - bounds.y })
+}
+
+fn restore_page(mut a: Reader, mut scene: ui.Scene<Msg>, anchor: PageAnchor) {
+    let .Some(bounds) = scene.rect_of(page_id()) else { return }
+    let .Some(rect) = scene.rect_of(anchor.block) else { return }
+    scroll_by(mut a, mut scene, bounds, rect.y - bounds.y - anchor.y)
+}
+
+fn navigate(mut a: Reader, mut scene: ui.Scene<Msg>) {
+    if a.jump is .Some(block) {
+        a.scroll = heading_delta(scene, block) ?? 0.0
+        a.jump = .None
+    } else if a.section is .Some(next) {
+        a.scroll = section_delta(scene, a.tab().article.headings, next)
+    }
+    a.section = .None
+    let dy = a.scroll
+    a.scroll = 0.0
+    if dy != 0.0 && scene.rect_of(page_id()) is .Some(bounds) {
+        scroll_by(mut a, mut scene, bounds, dy)
+    }
+}
+
+fn current_heading(a: Reader, scene: ui.Scene<Msg>) -> Option<u64> {
+    let n = a.tab().article.headings.len()
+    if n == 0 { return .None }
+    if a.tab().follow is .Chosen(i) && i < n { return .Some(i) }
+    let offset = if a.tab().follow is .Top && !a.tab().editor.rows.is_empty() {
+        if a.tab().editor.top > 0 && a.tab().editor.top == a.tab().editor.last_top() { return .Some(n - 1) }
+        a.tab().editor.rows[a.tab().editor.top].start
+    } else { a.tab().editor.selection.caret }
+    if a.tab().follow is .Page && scene.rect_of(page_id()) is .Some(r) {
+        let y = scene.scroll_of(page_id())
+        if y > 0.0 && scene.scroll_range(r.x + r.w * 0.5, r.y + r.h * 0.5) is .Some(range)
+            && y >= range.most - 0.5 { return .Some(n - 1) }
+    }
+    // Headings are ordered both by source byte and by rendered position.
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let h = a.tab().article.headings[mid]
+        let reached = if a.tab().follow is .Page { (heading_delta(scene, h.block) ?? 1.0e9) <= 2.0 }
+            else { h.offset <= offset }
+        if reached { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > 0 { .Some(lo - 1) } else { .None }
+}
+
+fn track_outline(mut a: Reader, mut scene: ui.Scene<Msg>) {
+    let active = current_heading(a, scene)
+    if active == a.tab().active { return }
+    a.tabs[a.index].active = active
+    scene.invalidate()
+    let .Some(i) = active else { return }
+    let list = body_id().child("outline")
+    let .Some(bounds) = scene.rect_of(list) else { return }
+    let .Some(row) = scene.rect_of(list.index(i)) else { return }
+    if row.y < bounds.y {
+        scroll_by(mut a, mut scene, bounds, row.y - bounds.y)
+    } else if row.bottom() > bounds.bottom() {
+        scroll_by(mut a, mut scene, bounds, row.bottom() - bounds.bottom())
+    }
+}
+
+fn Reader.remember_view(mut a: Reader, scene: ui.Scene<Msg>) {
+    if a.tab().mode != .Edit { a.tabs[a.index].page_y = scene.scroll_of(page_id()) }
+    if a.tab().outline { a.tabs[a.index].outline_y = scene.scroll_of(body_id().child("outline")) }
+}
+
+fn Reader.restore_view(mut a: Reader, mut scene: ui.Scene<Msg>) {
+    if !(a.prompt is .None) { return }
+    a.restore = false
+    if scene.rect_of(page_id()) is .Some(bounds) {
+        scroll_by(mut a, mut scene, bounds, a.tab().page_y - scene.scroll_of(page_id()))
+    }
+    let list = body_id().child("outline")
+    if scene.rect_of(list) is .Some(bounds) {
+        scroll_by(mut a, mut scene, bounds, a.tab().outline_y - scene.scroll_of(list))
+    }
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Blood Letter
+Comment=Edit and read Markdown documents
+Exec=bloodletter %F
+Icon=blood-letter
+Terminal=false
+StartupWMClass=Bloodletter
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;

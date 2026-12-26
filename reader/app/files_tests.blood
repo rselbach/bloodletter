@@ -1,0 +1,92 @@
+namespace reader
+
+test "first save can be cancelled or completed before closing a tab" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 800.0, 400.0)
+        let a = Reader { tabs: [Tab { editor: Editor.new(""), article: Article {} }], pictures: Map.new() }
+        a.add(Tab.document("", "", 1), mut win, mut w)
+        assert a.tab().mode == .Edit && a.tab().path.is_empty() && !a.tab().editor.rows.is_empty()
+        a.tabs[a.index].editor.insert("# Troy")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let ctrl = ui.Mods { cmd: true }
+        w.input_with(mut a, .Key { key: .Char { ch: 'w' }, mods: ctrl }, draw, on)
+        a.advance(mut win, mut w)
+        assert a.prompt is .Close && a.next is .Remove
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Key { key: .Char { ch: 's' }, mods: ctrl }, draw, on)
+        a.advance(mut win, mut w)
+        assert a.prompt is .Choose(.Save)
+        a.cancel()
+        assert a.tab().editor.dirty() && a.next is .Stay && !a.quit
+        a.close_tab(a.index, mut win, mut w)
+        a.save_requested = true
+        a.advance(mut win, mut w)
+        let path = dir.join("Troy Barnes.md")?
+        a.selected(.Save, path, mut win, mut w)
+        a.advance(mut win, mut w)
+        assert std.sys.Fs.read_text(path)? == "# Troy"
+        assert a.tabs.len() == 1 && a.index == 0 && !a.quit
+    }
+}
+
+test "Save As copies unchanged source and only changes paths after successful replacement" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 800.0, 400.0)
+        let a = Reader { tabs: [Tab { editor: Editor.new(""), article: Article {} }], pictures: Map.new() }
+        let from = dir.join("Troy.md")?
+        let to = dir.join("Abed.md")?
+        std.sys.write_text(from, "# Troy")?
+        std.sys.write_text(to, "# Abed")?
+        a.add(Tab.document(from, "# Troy"), mut win, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+        assert a.prompt is .Choose(.Save)
+        a.selected(.Save, to, mut win, mut w)
+        assert a.prompt is .ReplaceFile && a.tab().path == from && std.sys.Fs.read_text(to)? == "# Abed"
+        a.cancel()
+        assert a.destination.is_empty() && a.tab().path == from
+        a.selected(.Save, to, mut win, mut w)
+        a.save_requested = true
+        a.advance(mut win, mut w)
+        assert a.tab().path == to && std.sys.Fs.read_text(to)? == "# Troy"
+        a.tabs[a.index].editor.insert("Greendale\n")
+        a.selected(.Save, dir.join("Study Room/Jeff.md")?, mut win, mut w)
+        assert a.prompt is .Failed && a.tab().path == to && a.tab().editor.dirty()
+        a.cancel()
+        a.save_requested = true
+        a.advance(mut win, mut w)
+        assert std.sys.Fs.read_text(to)? == "Greendale\n# Troy" && std.sys.Fs.read_text(from)? == "# Troy"
+    }
+}
+
+test "Open commits only after a valid text selection and resets document navigation" {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 800.0, 400.0)
+        let a = Reader { tabs: [Tab { editor: Editor.new("Troy"), article: parse("Troy"), outline: true }], pictures: Map.new() }
+        let path = dir.join("🎥 + Abed.md")?
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, on)
+        a.advance(mut win, mut w)
+        assert a.prompt is .Choose(.Open)
+        a.cancel()
+        a.tabs[a.index].editor.insert("# ")
+        std.sys.write_text(path, "Film\0")?
+        a.selected(.Open, path, mut win, mut w)
+        assert a.prompt is .OpenFailed && a.tab().editor.doc.text() == "# Troy" && a.tab().editor.dirty()
+        a.cancel()
+        std.sys.write_text(path, "# Abed")?
+        a.selected(.Open, path, mut win, mut w)
+        assert a.tab().mode == .Read && a.tab().path == path && a.tab().outline && !a.tab().editor.dirty()
+        assert a.tab().article.headings[0].label == "Abed" && a.tab().editor.selection.caret == 0
+        assert a.next is .Stay && a.prompt is .None
+    }
+}
