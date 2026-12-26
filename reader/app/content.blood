@@ -49,6 +49,7 @@ priv fn heading_label(cell: Cell) -> str {
 }
 
 struct Article {
+    words: u64 = 0
     ink: Vec<Ink> = []
     blocks: Vec<Block> = []
     headings: Vec<Heading> = []
@@ -118,13 +119,32 @@ fn InlineState.accept(mut s: InlineState, event: md.Inline) {
     }
 }
 
-fn inline_cell(mut parser: md.Inlines, text: [u8], table: bool) -> Cell {
-    let s = InlineState {}
-    if table {
-        parser.parse_cell(text) { event => s.accept(event) }
-    } else {
-        parser.parse(text) { event => s.accept(event) }
+priv fn Article.count(mut a: Article, text: str) {
+    for word in std.text.words_views(text) {
+        if word != "|" && word != "—" && word != "·" { a.words += 1 }
     }
+}
+
+// Match the macOS reader's prose rules in the same pass that builds the
+// preview. Formatting can split a word across several inline events.
+priv fn Article.prose(mut a: Article, mut parser: md.Inlines, bytes: [u8]) -> Cell {
+    let s = InlineState {}
+    let visible = std.bytes.Bytes.new()
+    parser.parse(bytes) { event =>
+        match event {
+            .Text { text } | .Code { text } | .Autolink { text, .. } if s.images == 0 => visible.push_bytes(text)
+            .Break { .. } => visible.push_str(" ")
+            _ => ()
+        }
+        s.accept(event)
+    }
+    a.count(visible.into_str_lossy())
+    move s.cell
+}
+
+priv fn table_cell(mut parser: md.Inlines, text: [u8]) -> Cell {
+    let s = InlineState {}
+    parser.parse_cell(text) { event => s.accept(event) }
     move s.cell
 }
 
@@ -132,7 +152,7 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
     body: u64, depth: u64, quote: bool) {
     let header = Block { kind: .TableRow(true), depth, quote }
     for col in columns {
-        let cell = inline_cell(mut parser, col.cell.slice(text), true)
+        let cell = table_cell(mut parser, col.cell.slice(text))
         cell.align = col.align
         header.cells.push(move cell)
     }
@@ -146,7 +166,7 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
         md.split_table_row(row, mut spans)
         let block = Block { kind: .TableRow(false), depth, quote }
         for i in 0..columns.len {
-            let cell = if i < spans.len() { inline_cell(mut parser, spans[i].slice(row), true) } else { Cell {} }
+            let cell = if i < spans.len() { table_cell(mut parser, spans[i].slice(row)) } else { Cell {} }
             cell.align = columns[i].align
             block.cells.push(move cell)
         }
@@ -184,18 +204,21 @@ fn parse(source: str) -> Article {
                 .Rule => b.kind = .Rule
                 .Heading { level, text } => {
                     b.kind = .Heading(level)
-                    b.cells.push(inline_cell(mut parser, text.slice(batch.text), false))
+                    b.cells.push(a.prose(mut parser, text.slice(batch.text)))
                     a.headings.push(Heading {
                         block: a.blocks.len(), offset: batch.sources[i].start, level, label: heading_label(b.cells[0])
                     })
                 }
-                .Para { text, .. } => b.cells.push(inline_cell(mut parser, text.slice(batch.text), false))
+                .Para { text, .. } => b.cells.push(a.prose(mut parser, text.slice(batch.text)))
                 .Raw { text } => b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)) }] })
                 .Code { text, .. } => {
                     b.kind = .Code
-                    b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)).replace("\t", "    ") }] })
+                    let code = utf8(text.slice(batch.text))
+                    a.count(code)
+                    b.cells.push(Cell { runs: [Run { text: code.replace("\t", "    ") }] })
                 }
                 .Table { text, layout } => {
+                    a.count(utf8(text.slice(batch.text)))
                     a.table(mut parser, text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, depth, quotes > 0)
                     marker = ""
                     task = .None

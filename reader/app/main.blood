@@ -76,6 +76,11 @@ fn content(a: Reader, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '0' }, ctrl, .Size(0))
     v.key(.Char { ch: 'w' }, ui.Mods { cmd: true, shift: true }, .CloseWindow)
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab(a.index))
+    draw_panes(a, mut v)
+    status_bar(a.tab(), mut v)
+}
+
+priv fn draw_panes(a: Reader, mut v: ui.View<Msg>) {
     let panes = layout(a.tab().mode, v.width(), v.height(), a.tab().outline, a.tabs.len())
     let body = v.open_row("body", ui.Box.fill())
     defer v.end(move body)

@@ -3,7 +3,7 @@ namespace reader
 // Offsets always refer to the original UTF-8. Soft breaks and expanded tabs
 // belong to the view only, so saving preserves the source byte for byte.
 @derive(Copy, Eq)
-struct Row { start: u64, end: u64, line: u64 }
+struct Row { start: u64, end: u64, line: u64, column: u64 }
 
 struct Editor {
     doc: ui.doc.Document
@@ -35,33 +35,36 @@ fn Editor.reflow(mut e: Editor) {
     e.rows.clear()
     let text = e.doc.text()
     let line: u64 = 1
+    let column: u64 = 1
     let start: u64 = 0
     let pos: u64 = 0
-    let col: u64 = 0
+    let cells: u64 = 0
     let space: u64 = 0
     while pos < text.len() {
         let b = text.byte(pos)
         let cluster = std.text.cluster_bounded(text, pos, text.len())
         let width = if b == 9 { 4 } else { cluster.width }
         if b == 10 || b == 13 {
-            e.rows.push(Row { start, end: pos, line })
+            e.rows.push(Row { start, end: pos, line, column })
             line += 1
+            column = 1
             start = cluster.end
-            col = 0
-        } else if col + width > e.columns && pos > start {
+            cells = 0
+        } else if cells + width > e.columns && pos > start {
             let end = if space > start { space } else { pos }
-            e.rows.push(Row { start, end, line })
+            e.rows.push(Row { start, end, line, column })
+            column += std.text.grapheme_count(text[start..end])
             start = end
             pos = end
-            col = 0
+            cells = 0
             continue
         } else {
             if b == 32 || b == 9 { space = cluster.end }
-            col += width
+            cells += width
         }
         pos = cluster.end
     }
-    e.rows.push(Row { start, end: pos, line })
+    e.rows.push(Row { start, end: pos, line, column })
     e.reveal()
 }
 

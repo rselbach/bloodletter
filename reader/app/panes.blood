@@ -8,7 +8,7 @@ fn layout(mode: Mode, width: f32, height: f32, outline: bool = false, tab_count:
     let sidebar = if outline { std.num.min(width * 0.36, std.num.clamp(width * 0.235, 180.0, 264.0)) } else { 0.0 }
     let w = width - sidebar
     let top = if tab_count > 1 { BAR + TAB_HEIGHT } else { BAR }
-    let h = std.num.max(0.0, height - top)
+    let h = std.num.max(0.0, height - top - STATUS_HEIGHT)
     let full = ui.Rect.new(sidebar, top, w, h)
     if mode == .Read { return Panes { sidebar, source: ui.Rect.zero(), page: full } }
     if mode == .Edit { return Panes { sidebar, source: full, page: ui.Rect.zero() } }

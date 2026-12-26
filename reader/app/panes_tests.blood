@@ -12,7 +12,13 @@ test "split panes follow the window and match the pointer regions on either side
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         assert w.rect_of(panes.child("source")) == .Some(bounds.source)
         assert w.rect_of(panes.child("page")) == .Some(bounds.page)
-        assert bounds.page.right() == width && bounds.page.bottom() == 741.0
+        let bar = ui.key("window").child("status")
+        let status = w.rect_of(bar) ?? { assert false; return }
+        assert status == ui.Rect.new(0.0, 741.0 - STATUS_HEIGHT, width, STATUS_HEIGHT)
+        assert bounds.page.right() == width && bounds.page.bottom() == status.y
+        assert !bounds.page.contains(width * 0.75, status.y + 1.0)
+        assert w.rect_of(bar.child("position")).is_some() == (width >= 590.0)
+        assert w.rect_of(bar.child("statistics")).is_some()
         assert (width >= 660.0) == (bounds.page.x > 0.0)
         assert bounds.source.contains(24.0, BAR + 2.0)
         assert !bounds.source.contains(bounds.page.x, bounds.page.y)
@@ -150,7 +156,7 @@ test "opening the outline keeps a scrolled editor in place and offsets source cl
 test "the gutter labels only the first row and stays separate from text and the caret" {
     provide { ui.WindowHost } {
         let a = Reader { tabs: [Tab.document("", "Troy Abed\n\nAnnie\n", 1)], pictures: Map.new() }
-        let w = ui.Scene.open<Msg>(128, 400.0, 174.0)
+        let w = ui.Scene.open<Msg>(128, 400.0, 174.0 + STATUS_HEIGHT)
         let win = ui.Window.headless(.Light)
         a.resize_source(win, w)
         a.tabs[0].editor.columns = 5

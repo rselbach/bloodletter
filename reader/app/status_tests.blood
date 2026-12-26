@@ -1,0 +1,59 @@
+namespace reader
+
+test "reading time uses the same prose and 220 word boundaries as macOS" {
+    assert statistics(0) == "0 words    ·    0 min read"
+    assert statistics(1) == "1 word    ·    1 min read"
+    assert statistics(220).ends_with("1 min read")
+    assert statistics(221).ends_with("2 min read")
+    assert parse("# *Troy* and [Abed](greendale.md)\n\n![Campus at dusk](greendale.svg)").words == 3
+    assert parse("Green**dale** · Community — College\n\n- [x] `Film club`").words == 5
+    assert parse("~~~\nTroy\tBarnes\n~~~").words == 2
+    // macOS counts the table event as source, including both delimiter tokens.
+    assert parse("| Study | Room |\n| --- | --- |\n| Troy | Abed |").words == 6
+}
+
+test "position counts graphemes and tabs from the logical line, including a reversed selection" {
+    let text = "Troy\r\n🎥é\tAbed\n"
+    let e = Editor.new(text)
+    e.columns = 4
+    e.reflow()
+    assert e.cursor_label() == "Ln 1, Col 1"
+    let start = text.find("Abed")?
+    e.jump(start)
+    assert e.cursor_label() == "Ln 2, Col 4"
+    e.selection = ui.doc.Selection { anchor: e.doc.len(), caret: start + 2 }
+    assert e.cursor_label() == "Ln 2, Col 6"
+    e.selection = ui.doc.Selection { anchor: start + 2, caret: e.doc.len() }
+    assert e.cursor_label() == "Ln 2, Col 6"
+    e.columns = 80
+    e.reflow()
+    assert e.cursor_label() == "Ln 2, Col 6"
+    e.jump(e.doc.len())
+    assert e.cursor_label() == "Ln 3, Col 1"
+}
+
+test "the status bar follows unsaved edits, undo and the selected tab" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let a = Reader { tabs: [Tab.document("", "", 1), Tab.document("Film.md", "Troy and Abed")], pictures: Map.new() }
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 960.0, 400.0)
+        a.resize_source(win, w)
+        a.tabs[0].editor.insert("Greendale College")
+        assert a.refresh_content(mut win, ".") && a.tab().article.words == 2
+        let bar = ui.key("window").child("status")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let pos = w.rect_of(bar.child("position")) ?? { assert false; return }
+        let stats = w.rect_of(bar.child("statistics")) ?? { assert false; return }
+        assert pos.right() < stats.x && stats.right() == 960.0 - INSET
+        assert w.rect_of(bar.child("format")) is .Some(label) && label.right() < pos.x
+        a.select(1, mut win, mut w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert a.tab().article.words == 3 && w.rect_of(bar.child("position")).is_none()
+        assert w.rect_of(bar.child("statistics")).is_some()
+        a.select(0, mut win, mut w)
+        assert a.tab().article.words == 2
+        a.tabs[0].editor.apply(.Undo)
+        assert a.refresh_content(mut win, ".") && a.tab().article.words == 0
+        assert a.tab().editor.cursor_label() == "Ln 1, Col 1"
+    }
+}

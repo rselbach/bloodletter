@@ -1,0 +1,43 @@
+namespace reader
+
+const STATUS_HEIGHT: f32 = 31.0
+
+fn statistics(words: u64) -> str {
+    let noun = if words == 1 { "word" } else { "words" }
+    "$words $noun    ·    ${(words + 219) / 220} min read"
+}
+
+// Like AppKit's selectedRange, report the start of a selection. Each row
+// remembers its logical column, so only the current fragment needs scanning.
+fn Editor.cursor_label(e: Editor) -> str {
+    if e.rows.is_empty() { return "" }
+    let at = e.start()
+    let row = e.rows[e.row_at(at)]
+    let column = row.column + std.text.grapheme_count(e.doc.text()[row.start..at])
+    "Ln ${row.line}, Col $column"
+}
+
+fn status_bar(t: Tab, mut v: ui.View<Msg>) {
+    let face = font(ui.FACE_REGULAR, 13.0)
+    let ink = v.style(ui.Style { font: face, color: .Some(rgb(0x655b50)) })
+    let paper = v.style(ui.Style { bg: .Some(rgb(0xeee7db)) })
+    let room = std.num.max(0.0, v.width() - 2.0 * INSET)
+    let stats = statistics(t.article.words)
+    let width = v.measure_text(stats, face)
+    let format = v.measure_text("Markdown", face)
+    let pos = if t.mode != .Read && v.width() >= 590.0 { t.editor.cursor_label() } else { "" }
+    let show_pos = !pos.is_empty() && room >= v.measure_text(pos, face) + 2.0 * (width + INSET)
+    let pad = ui.Insets { left: INSET, right: INSET }
+    v.row("status", ui.Box { h: .Fixed(STATUS_HEIGHT), align: .Center, pad, style: paper }) { mut v =>
+        if room >= width + format + INSET {
+            // Equal side widths keep the position centered as the counts change.
+            v.text_box("format", "Markdown", .Fixed(if show_pos { width } else { format }), .Hug, ink)
+        }
+        if show_pos {
+            v.spacer("left", .Fill, .Fill)
+            v.text_box("position", pos, .Hug, .Hug, ink)
+        }
+        v.spacer("right", .Fill, .Fill)
+        v.text_box("statistics", stats, .Hug, .Hug, ink)
+    }
+}

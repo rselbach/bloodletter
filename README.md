@@ -89,6 +89,9 @@ your documents and view settings in place.
   heading to jump to it. In Split, both panes move to the heading.
 - Edit and Split number each source line once. The current line stays highlighted
   across all its wrapped rows.
+- The status bar shows the word count and estimated reading time at 220 words
+  per minute. In Edit and Split it also shows the line and column at the start
+  of the selection when the window is wide enough.
 - Edit and Split highlight Markdown as you type. Headings, list markers, tasks,
   quotes, links, images, emphasis and code stay visible in the source.
   Fenced code uses a single color regardless of language.
