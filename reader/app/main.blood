@@ -1,16 +1,13 @@
 namespace reader
 
-@derive(Copy, Eq, std.Json)
-enum Mode { Edit, Split, Read }
-
-enum Msg { Scroll(f32), Pan(u64, ui.DragEvent, f32), Section(bool), Size(i32), Open(str), Mode(Mode), Outline, Jump(u64, u64),
+enum Msg { Scroll(f32), Pan(u64, ui.DragEvent, f32), Section(bool), Size(i32), Open(str), Mode(viewstate.Mode), Outline, Jump(u64, u64),
     Files, About, Sizing, Updates, New, OpenFile, Select(u64), CloseTab(u64), SaveAs, Save, Replace, CloseWindow, Window(WindowAction), Cancel, Discard }
 
 struct Tab {
     editor: Editor
     path: str = ""
     draft: u64 = 0
-    mode: Mode = .Read
+    mode: viewstate.Mode = .Read
     zoom: i32 = 100
     outline: bool = false
     follow: Follow = .Page
@@ -20,8 +17,7 @@ struct Tab {
     article_rev: u64 = 0
     page_y: f32 = 0.0
     outline_y: f32 = 0.0
-    previous: Option<Position> = .None
-    deadline: u64 = 0
+    pending: viewstate.Pending = viewstate.Pending {}
 }
 
 struct Reader {
@@ -212,7 +208,7 @@ fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, Portal, Desktop, UpdateHost } {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost, Portal, Desktop, UpdateHost } {
         let args = std.os.args()
         if !args.is_empty() && args[0] == "--version" {
             std.sys.Stdio.write_out("${release_label(VERSION, BUILD)}\n") catch {

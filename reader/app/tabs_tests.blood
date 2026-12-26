@@ -1,7 +1,7 @@
 namespace reader
 
 test "Ctrl+T and Ctrl+Tab keep separate edits, selections, undo history and view settings" {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
         let win = ui.Window.headless(.Light)
         let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
         let a = Reader { tabs: [Tab.document("", "", 1)], drafts: 1, pictures: Map.new() }
@@ -33,7 +33,7 @@ test "Ctrl+T and Ctrl+Tab keep separate edits, selections, undo history and view
 }
 
 test "the desktop picker deduplicates canonical paths and protects other tabs during Save As" {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let troy = dir.join("Troy.md")?
@@ -58,7 +58,7 @@ test "the desktop picker deduplicates canonical paths and protects other tabs du
 }
 
 test "cancelling a later quit prompt preserves previously discarded edits" {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
         let win = ui.Window.headless(.Light)
         let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
         let a = Reader { tabs: [Tab.document("", "", 1), Tab.document("", "", 2), Tab.document("", "", 3)],
@@ -90,7 +90,7 @@ test "cancelling a later quit prompt preserves previously discarded edits" {
 }
 
 test "overflow keeps the selected tab visible and closing a neighbor preserves focus" {
-    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
         let win = ui.Window.headless(.Light)
         let w = ui.Scene.open<Msg>(128, 410.0, 500.0)
         let a = Reader { tabs: [Tab.document("Troy.md", ""), Tab.document("Abed.md", ""),

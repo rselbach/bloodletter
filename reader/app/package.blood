@@ -2,6 +2,7 @@ Package {
     name: "reader"
     entry: "reader.main"
     deps: [
+        Dep { name: "viewstate", allow_ffi: true }
         Dep { name: "md" }
         Dep { name: "image" }
         Dep { name: "svg" }

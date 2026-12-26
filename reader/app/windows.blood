@@ -25,7 +25,7 @@ fn Frame.issue(mut f: Frame, prompt: Prompt) {
     f.scene.invalidate()
 }
 
-fn Frame.detach(mut f: Frame) -> Option<Tab> needs { ui.WindowHost, std.os.Libc } {
+fn Frame.detach(mut f: Frame) -> Option<Tab> needs { ui.WindowHost, viewstate.SQLite } {
     if f.a.tabs.len() < 2 { return .None }
     f.a.checkpoint(true)
     let index = f.a.index
@@ -35,7 +35,7 @@ fn Frame.detach(mut f: Frame) -> Option<Tab> needs { ui.WindowHost, std.os.Libc 
     .Some(move tab)
 }
 
-fn Workspace.spawn(mut ws: Workspace, i: u64, detach: bool) needs { ui.WindowHost, std.os.Libc } {
+fn Workspace.spawn(mut ws: Workspace, i: u64, detach: bool) needs { ui.WindowHost, viewstate.SQLite } {
     if detach && ws.frames[i].a.tabs.len() < 2 { return }
     // Acquire the new surface before taking ownership of any unsaved text.
     let .Some(win) = open_window() else { ws.frames[i].issue(.WindowFailed); return }
@@ -52,7 +52,7 @@ fn Workspace.spawn(mut ws: Workspace, i: u64, detach: bool) needs { ui.WindowHos
     ws.frames.push(move frame)
 }
 
-fn Workspace.merge(mut ws: Workspace, i: u64) needs { ui.WindowHost, std.os.Libc } {
+fn Workspace.merge(mut ws: Workspace, i: u64) needs { ui.WindowHost, viewstate.SQLite } {
     let .Some(target) = ws.frames.try_remove(i) else { return }
     while !ws.frames.is_empty() {
         let .Some(other) = ws.frames.try_remove(0) else { break }
@@ -69,7 +69,7 @@ fn Workspace.merge(mut ws: Workspace, i: u64) needs { ui.WindowHost, std.os.Libc
 
 // Discard stays provisional across windows too. No window is destroyed
 // until every dirty document has been reviewed.
-fn Workspace.quit_all(mut ws: Workspace) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Workspace.quit_all(mut ws: Workspace) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     ws.quitting = true
     for f in mut ws.frames {
         f.a.request_quit()
@@ -96,12 +96,12 @@ fn Workspace.owner(ws: Workspace, path: str) -> Option<u64> {
     ws.frames.find_index { f => open_index(f.a.tabs, path).is_some() || f.a.destination == path }
 }
 
-fn Frame.choose(mut f: Frame, chooser: Chooser, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Frame.choose(mut f: Frame, chooser: Chooser, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     f.a.selected(chooser, paths, mut f.win, mut f.scene)
     f.advance()
 }
 
-fn Workspace.open_files(mut ws: Workspace, i: u64, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Workspace.open_files(mut ws: Workspace, i: u64, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     ws.frames[i].a.cancel()
     ws.frames[i].scene.invalidate()
     let local: Vec<str> = []
@@ -121,7 +121,7 @@ fn Workspace.open_files(mut ws: Workspace, i: u64, paths: str) needs { ui.Window
     ws.active = first ?? i
 }
 
-fn Workspace.dialog(mut ws: Workspace, i: u64) needs { Desktop, Portal, ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Workspace.dialog(mut ws: Workspace, i: u64) needs { Desktop, Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     if !(ws.frames[i].a.prompt is .Choose(_) | .Waiting(_)) { return }
     let busy = ws.frames.any { f => f.a.prompt is .Waiting(_) }
     let .Some(paths) = ws.frames[i].poll_dialog(busy) else { return }
@@ -132,7 +132,7 @@ fn Workspace.dialog(mut ws: Workspace, i: u64) needs { Desktop, Portal, ui.Windo
 }
 
 fn Workspace.save_as(mut ws: Workspace, i: u64, paths: str)
-    needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     let path = std.sys.Fs.resolve(paths) ?? { ws.frames[i].issue(.Failed); return }
     if ws.owner(path) is .Some(owner) && owner != i { ws.frames[i].issue(.AlreadyOpen); return }
     ws.frames[i].choose(.Save, path)
@@ -143,7 +143,7 @@ fn Frame.poll_dialog(mut f: Frame, busy: bool) -> Option<str> needs { Portal } {
 }
 
 fn Frame.step(mut f: Frame, mut events: buf<ui.engine.HostEvent>, wait: u64)
-    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
     f.cache.focused = false
     tick(mut f.a, mut f.win, mut f.scene, mut f.cache, mut events, wait)
 }
@@ -156,7 +156,7 @@ extern service Desktop {
     fn stop() = "bl_desktop_stop";
 }
 
-fn Workspace.launch(mut ws: Workspace) needs { Desktop, ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Workspace.launch(mut ws: Workspace) needs { Desktop, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     let size = Desktop.poll()
     if size < 0 || ws.quitting || ws.busy() { return }
     let n = size.to_u64()
@@ -173,7 +173,7 @@ fn Frame.present_window(mut f: Frame) needs { Desktop, ui.WindowHost } {
 }
 
 fn run(move tabs: Vec<Tab>, move dir: str) -> u8
-    needs { Desktop, Portal, UpdateHost, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    needs { Desktop, Portal, UpdateHost, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
     let .Some(win) = open_window() else {
         std.sys.Stdio.eprintln("Blood Letter couldn't open a window. Check the display and Vulkan driver.")
         return 2

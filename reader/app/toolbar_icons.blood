@@ -36,7 +36,7 @@ fn panel_icon(mut c: ui.canvas.Ctx, sidebar: bool, st: ui.canvas.StrokeStyle) {
     }
 }
 
-fn mode_icon(mut c: ui.canvas.Ctx, mode: Mode, st: ui.canvas.StrokeStyle) {
+fn mode_icon(mut c: ui.canvas.Ctx, mode: viewstate.Mode, st: ui.canvas.StrokeStyle) {
     match mode {
         .Edit => {
             c.line(pt(2.5, 15.5), pt(3.3, 12.4), st)

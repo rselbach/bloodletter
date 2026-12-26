@@ -1,7 +1,9 @@
 # Blood Letter
 
 Blood Letter is a Markdown editor and reader for macOS and Linux. Both use
-Blood's GitHub-flavored Markdown parser.
+Blood's GitHub-flavored Markdown parser and the same [Blood package](reader/viewstate)
+to save per-document view settings in SQLite. The database stores file paths
+and view settings. Document text and unsaved edits stay out of it.
 
 ## Linux editor and reader
 
@@ -22,7 +24,7 @@ sha256sum -c "${archive}.sha256" &&
 ```
 
 The archives are built on Ubuntu 24.04 and bundle wgpu-native. You need
-the Wayland and X11 libraries, GLib/GIO, OpenSSL 3, HarfBuzz, FreeType,
+the Wayland and X11 libraries, GLib/GIO, SQLite 3, OpenSSL 3, HarfBuzz, FreeType,
 Fontconfig, fonts and a Vulkan driver. Updates use `curl` and GNU tar.
 The installer puts the app under `~/.local` and adds a desktop entry and a
 `bl` shortcut when available. Add `~/.local/bin` to your `PATH` to use it.
@@ -54,7 +56,7 @@ install the development packages for Blood's Wayland and X11 backends.
 
 ```sh
 sudo apt install make curl clang lld libwayland-dev wayland-protocols libxkbcommon-dev libxcb1-dev \
-  libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+  libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libsqlite3-dev \
   fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev libssl-dev xdg-desktop-portal
 ```
 
@@ -161,9 +163,10 @@ Blood Letter has no GTK dependency. If the portal is unavailable, you can
 still open a file from the command line and save edits to it with Ctrl+S.
 
 Reopening a file restores the mode, selection, scroll positions, outline
-visibility and zoom. Blood Letter stores these settings by canonical file path
-in `$XDG_STATE_HOME/bloodletter` (normally `~/.local/state/bloodletter`).
-The state files contain no document text. Unsaved drafts stay in memory.
+visibility and zoom. The database lives at `$XDG_STATE_HOME/bloodletter/state.sqlite3`
+(normally `~/.local/state/bloodletter/state.sqlite3`). When you reopen a document
+for the first time after upgrading, Blood Letter imports its old JSON settings
+and leaves the original file in place.
 
 Run `make test` to test the reader and the original Blood package.
 
@@ -181,7 +184,7 @@ make
 open -a "${PWD}/Blood Letter.app" "${PWD}/examples/After hours.md"
 ```
 
-For development, run `blood run -- "examples/After hours.md"` or omit the file
+For development, run `blood run bloodletter.main -- "examples/After hours.md"` or omit the file
 to start with a blank document. Run `make test` for the document, parser,
 SQLite state and update tests.
 
@@ -199,7 +202,7 @@ pass one or more existing files, for example `bl README.md "examples/After hours
 - Use Aa to change text size. Press ⌘0 to reset it.
 
 Files open in Read by default. When you reopen a file, Blood Letter restores its
-last mode, cursor or selection, and scroll positions in both panes.
+last mode, zoom, cursor or selection, and scroll positions in both panes.
 It stores this information automatically by file path in
 `~/Library/Application Support/Bloodletter/state.sqlite3`.
 

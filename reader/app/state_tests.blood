@@ -1,7 +1,7 @@
 namespace reader
 
 test "restoring a split view keeps scroll independent from the caret and clamps changed text" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
         let temp = std.r#test.TempDir.new()?
         defer temp.close_quiet()
         let dir = temp.join("Greendale")?
@@ -27,9 +27,33 @@ test "restoring a split view keeps scroll independent from the caret and clamps 
         let changed = Tab.document(path, "🎥")
         changed.resume(dir)
         assert changed.editor.selection.anchor == 4 && changed.editor.selection.caret == 0
-        std.sys.write_text(state_file(dir, path), "broken")?
+        assert !std.sys.Fs.exists(legacy_file(dir, path))?
+        assert std.sys.Fs.exists("$dir/state.sqlite3")?
+    }
+}
+
+test "legacy JSON imports once with byte offsets and SQLite wins on later opens" {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        let path = temp.join("Troy.md")?
+        let text = "🎥 Troy"
+        let json = legacy_file(dir, path)
+        std.sys.write_text(json, "broken")?
         let fresh = Tab.document(path, text)
         fresh.resume(dir)
         assert fresh.mode == .Read && fresh.editor.selection.caret == 0
+        std.sys.write_text(json, r#"{"mode":"Split","anchor":9,"caret":4,"top":0,"page":22.5,"outline":true,"zoom":130}"#)?
+        fresh.resume(dir)
+        assert fresh.mode == .Split && fresh.zoom == 130 && fresh.outline
+        assert fresh.editor.selection.anchor == 9 && fresh.editor.selection.caret == 4
+        let saved = viewstate.load(dir, path)? ?? { assert false; return }
+        assert saved.anchor == 9 && saved.caret == 4 && saved.page == 22.5
+        assert viewstate.save(dir, path, viewstate.Position { mode: .Edit })
+        let reopened = Tab.document(path, text)
+        reopened.resume(dir)
+        assert reopened.mode == .Edit && reopened.zoom == 100
     }
 }

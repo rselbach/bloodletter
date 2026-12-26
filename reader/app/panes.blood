@@ -4,7 +4,7 @@ namespace reader
 struct Panes { sidebar: f32, source: ui.Rect, page: ui.Rect }
 
 // Reserve room for the outline before deciding whether Split should stack.
-fn layout(mode: Mode, width: f32, height: f32, outline: bool = false, tab_count: u64 = 1) -> Panes {
+fn layout(mode: viewstate.Mode, width: f32, height: f32, outline: bool = false, tab_count: u64 = 1) -> Panes {
     let sidebar = if outline { std.num.min(width * 0.36, std.num.clamp(width * 0.235, 180.0, 264.0)) } else { 0.0 }
     let w = width - sidebar
     let top = if tab_count > 1 { BAR + TAB_HEIGHT } else { BAR }

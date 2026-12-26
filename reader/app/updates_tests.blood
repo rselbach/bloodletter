@@ -43,7 +43,7 @@ test "only numbered stable releases qualify for automatic updates" {
 }
 
 test "update controls open from File and restart goes through window review" {
-    provide { ui.WindowHost, std.os.Libc, std.sys.Host, Portal } {
+    provide { ui.WindowHost, std.os.Libc, viewstate.SQLite, std.sys.Host, Portal } {
         let f = Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], "")
         f.a.prompt = .Files
         let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)

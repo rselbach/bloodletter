@@ -1,0 +1,7 @@
+Package {
+    name: "viewstate"
+    ffi: Ffi {
+        symbols: ["sqlite3_*"]
+        common: Link { libs: ["sqlite3"] }
+    }
+}

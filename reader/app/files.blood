@@ -33,7 +33,7 @@ fn read_document(path: str) -> Option<str> needs { std.sys.Fs } {
 
 // A Save As destination becomes the document's identity only after a
 // successful write. Preserve the pending close or quit through confirmation.
-fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     a.save_requested = false
     if path.is_empty() { a.prompt = .Choose(.Save); return }
     if !(a.prompt is .Conflict | .ReplaceFile) {
@@ -61,7 +61,7 @@ fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHo
     }
     if a.tab().path != path {
         a.checkpoint(true)
-        a.tabs[a.index].previous = .None
+        a.tabs[a.index].pending = viewstate.Pending {}
         a.clear_images(mut win)
     }
     a.tabs[a.index].path = path.clone()
@@ -80,7 +80,7 @@ fn open_document(mut tabs: Vec<Tab>, name: str) -> Option<u64> needs { std.sys.F
 }
 
 fn Reader.selected(mut a: Reader, chooser: Chooser, selection: str, mut win: ui.Window, mut scene: ui.Scene<Msg>)
-    needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     if chooser is .Save {
         let path = std.sys.Fs.resolve(selection) ?? { a.prompt = .Failed; return }
         if open_index(a.tabs, path) is .Some(i) {
@@ -111,7 +111,7 @@ fn Reader.selected(mut a: Reader, chooser: Chooser, selection: str, mut win: ui.
 }
 
 fn Reader.advance(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>)
-    needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     if a.save_requested {
         let target = if a.prompt is .ReplaceFile { a.destination.clone() } else { a.tab().path.clone() }
         a.save(target, mut win)

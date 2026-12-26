@@ -1,0 +1,72 @@
+namespace viewstate
+
+test "SQLite preserves independent paths, direction, and both scroll positions" {
+    provide { SQLite, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let troy = "/Greendale/Troy's 🎥.md"
+        let abed = "/Greendale/Abed.md"
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        let p = Position { mode: .Split, anchor: 9, caret: 2, top: 17, editor_y: 210.5,
+            page: 320.25, outline: true, zoom: 120 }
+        assert !save(dir, "", p)
+        assert load(dir, troy)?.is_none()
+        assert save(dir, troy, p)
+        assert save(dir, abed, p)
+        assert save(dir, abed, Position { mode: .Edit })
+        assert load(dir, troy)? == .Some(p)
+        assert load(dir, abed)? == .Some(Position { mode: .Edit })
+    }
+}
+
+test "upgrade the original macOS database without resetting other documents" {
+    provide { SQLite, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        provide { std.mem.Arena } {
+            let file = std.ffi.CStr.from_str("$dir/state.sqlite3")?
+            let db: u64 = 0
+            assert SQLite.open(file, mut db) == 0
+            defer SQLite.close(db)
+            let sql = std.ffi.CStr.from_str(r#"CREATE TABLE file_state (
+                path TEXT PRIMARY KEY, mode INTEGER NOT NULL CHECK(mode BETWEEN 0 AND 2),
+                selection_start INTEGER NOT NULL, selection_length INTEGER NOT NULL,
+                editor_y REAL NOT NULL, reader_y REAL NOT NULL);
+                INSERT INTO file_state VALUES ('/Troy.md', 0, 5, 2, 210.5, 320);
+                INSERT INTO file_state VALUES ('/Abed.md', 1, 0, 0, 0, 99);"#)?
+            assert SQLite.exec(db, sql, 0, 0, 0) == 0
+        }
+        let p = load(dir, "/Troy.md")? ?? { assert false; return }
+        assert p == Position { mode: .Edit, anchor: 5, caret: 7, editor_y: 210.5, page: 320.0, utf16_range: true }
+        let text = "Troy 🎥 and Abed"
+        let bytes = p.utf8(text)
+        assert bytes.anchor == 5 && bytes.caret == 9 && bytes.utf16(text) == p
+        assert save(dir, "/Troy.md", bytes)
+        assert load(dir, "/Abed.md")? == .Some(Position { mode: .Split, page: 99.0, utf16_range: true })
+    }
+}
+
+test "failed writes retain the latest position and never replace a damaged database" {
+    provide { SQLite, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        let file = "$dir/state.sqlite3"
+        std.sys.write_text(file, "broken")?
+        let pending = Pending {}
+        pending.update(Position { mode: .Edit })
+        pending.write(dir, "/Annie.md", true)
+        assert pending.deadline != 0 && std.sys.Fs.read_text(file)? == "broken"
+        std.os.unlink(file)?
+        let latest = Position { mode: .Split, page: 123.0 }
+        pending.update(latest)
+        pending.write(dir, "/Annie.md", true)
+        assert pending.deadline == 0 && load(dir, "/Annie.md")? == .Some(latest)
+        pending.update(latest)
+        assert pending.deadline == 0
+    }
+}

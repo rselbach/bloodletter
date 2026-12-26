@@ -1,18 +1,5 @@
 namespace reader
 
-// Anchor the editor to a source byte, since line wrapping depends on the
-// current window size. The preview has its own independent pixel offset.
-@derive(Copy, Eq, std.Json)
-struct Position {
-    mode: Mode
-    anchor: u64
-    caret: u64
-    top: u64
-    page: f32
-    outline: bool
-    zoom: i32
-}
-
 fn state_folder() -> str needs { std.sys.Env, std.os.Libc } {
     let .Some(root) = std.sys.state_dir() else { return "" }
     let dir = "$root/bloodletter"
@@ -20,49 +7,53 @@ fn state_folder() -> str needs { std.sys.Env, std.os.Libc } {
     move dir
 }
 
-fn state_file(dir: str, path: str) -> str {
+fn legacy_file(dir: str, path: str) -> str {
     let key = std.enc.hex_32(std.hash.blake3(path))
     "$dir/$key.json"
 }
 
-fn Tab.position(t: Tab) -> Position {
+fn Tab.position(t: Tab) -> viewstate.Position {
     let e = t.editor
     let top = if e.rows.is_empty() { e.initial_top ?? 0 } else { e.rows[e.top].start }
-    Position { mode: t.mode, anchor: e.selection.anchor, caret: e.selection.caret,
-        top, page: t.page_y, outline: t.outline, zoom: t.zoom }
+    viewstate.Position { mode: t.mode, anchor: e.selection.anchor, caret: e.selection.caret,
+        top, page: t.page_y.to_f64(), outline: t.outline, zoom: t.zoom }
 }
 
-fn Tab.resume(mut t: Tab, dir: str) needs { std.sys.Fs } {
+fn Tab.resume(mut t: Tab, dir: str) needs { std.sys.Fs, viewstate.SQLite } {
     if dir.is_empty() || t.path.is_empty() { return }
-    let raw = std.sys.Fs.read_text(state_file(dir, t.path)) ?? { return }
-    let p = std.json.decode<Position>(raw) ?? { return }
+    let text = t.editor.doc.text()
+    let stored = viewstate.load(dir, t.path) ?? {
+        t.pending = viewstate.Pending { previous: .Some(t.position()) }
+        return
+    }
+    let p = if stored is .Some(state) { state.utf8(text) } else {
+        // Legacy filenames are hashes, so the path is only known on reopen.
+        let raw = std.sys.Fs.read_text(legacy_file(dir, t.path)) ?? { return }
+        std.json.decode<viewstate.Position>(raw) ?? { return }
+    }
     t.mode = p.mode
     t.follow = if p.mode == .Read { .Page } else { .Caret }
     t.zoom = std.num.clamp(p.zoom, 80, 160)
     t.outline = p.outline
-    t.page_y = std.num.max(0.0, p.page)
-    let text = t.editor.doc.text()
+    t.page_y = std.num.max(0.0, p.page.to_f32())
     t.editor.selection = ui.doc.Selection {
         anchor: ui.doc.boundary(text, std.num.min(text.len(), p.anchor), .Before)
         caret: ui.doc.boundary(text, std.num.min(text.len(), p.caret), .Before)
     }
     t.editor.initial_top = .Some(std.num.min(text.len(), p.top))
-    t.previous = .Some(p)
+    let position = t.position()
+    if stored.is_some() || viewstate.save(dir, t.path, position) {
+        t.pending = viewstate.Pending { previous: .Some(position) }
+    }
 }
 
-// Coalesce wheel and cursor events. Flush before leaving a tab, including
-// when a save is immediately followed by closing the document.
-fn Reader.checkpoint(mut a: Reader, flush: bool) needs { std.os.Libc } {
+fn Reader.checkpoint(mut a: Reader, flush: bool) needs { viewstate.SQLite } {
     if a.state_dir.is_empty() || a.tab().path.is_empty() { return }
-    let p = a.tab().position()
-    if !(a.tab().previous is .Some(old) && old == p) {
-        a.tabs[a.index].previous = .Some(p)
-        a.tabs[a.index].deadline = std.perf.now_ns() + 300_000_000
-    }
-    let deadline = a.tab().deadline
-    if deadline == 0 || (!flush && std.perf.now_ns() < deadline) { return }
-    a.tabs[a.index].deadline = 0
-    std.os.save_atomic(state_file(a.state_dir, a.tab().path), std.json.encode(p)) catch {
-        std.os.Errno { .. } => { a.state_dir = "" }
-    }
+    a.tabs[a.index].checkpoint(a.state_dir, flush)
+}
+
+priv fn Tab.checkpoint(mut t: Tab, dir: str, flush: bool) needs { viewstate.SQLite } {
+    let p = t.position()
+    t.pending.update(p)
+    t.pending.write(dir, t.path, flush)
 }

@@ -55,7 +55,7 @@ swift := xcrun swiftc -target arm64-apple-macosx$(shell plutil -extract LSMinimu
 .PHONY: app
 app:
 	mkdir -p "$(contents)/MacOS" "$(contents)/Resources/en.lproj" "$(updates)/Contents/MacOS"
-	blood build -o "$(contents)/MacOS/Bloodletter"
+	blood build bloodletter.main -o "$(contents)/MacOS/Bloodletter"
 	cp Info.plist "$(contents)/"
 	install -m 755 scripts/bl "$(contents)/Resources/bl"
 	cp assets/InfoPlist.strings "$(contents)/Resources/en.lproj/"
@@ -86,9 +86,9 @@ test:
 	@set -eu; \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$${tmp}"' EXIT; \
-	  $(CC) -fobjc-arc -framework Foundation -lsqlite3 state.m state_tests.m \
+	  $(CC) -fobjc-arc -framework Foundation state.m state_tests.m \
 	    -o "$${tmp}/state_tests"; \
-	  "$${tmp}/state_tests" "$${tmp}/state.sqlite3"; \
+	  "$${tmp}/state_tests"; \
 	  $(swift) updates/Feed.swift updates/Installer.swift update_tests.swift -o "$${tmp}/update_tests"; \
 	  "$${tmp}/update_tests"
 endif

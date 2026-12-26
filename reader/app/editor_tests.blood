@@ -62,7 +62,7 @@ test "an empty editor accepts typing, tab selection and undo back to empty" {
 }
 
 test "save checks disk contents and a failed save never closes the window" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
         let win = ui.Window.headless(.Light)
         let scene = ui.Scene.open<Msg>(128, 480.0, 320.0)
         let dir = std.r#test.TempDir.new()?

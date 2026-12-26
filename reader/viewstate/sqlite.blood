@@ -1,0 +1,128 @@
+namespace viewstate
+
+// sqlite3 and sqlite3_stmt are opaque pointers on our 64-bit targets.
+pub extern service SQLite {
+    fn open(filename: std.ffi.CStr, mut db: u64) -> i32 = "sqlite3_open"
+    fn close(db: u64) -> i32 = "sqlite3_close"
+    fn timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout"
+    fn exec(db: u64, sql: std.ffi.CStr, callback: u64, arg: u64, error: u64) -> i32 = "sqlite3_exec"
+    fn prepare(db: u64, sql: std.ffi.CStr, n: i32, mut stmt: u64, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    fn finish(stmt: u64) -> i32 = "sqlite3_finalize"
+    fn step(stmt: u64) -> i32 = "sqlite3_step"
+    fn text(stmt: u64, i: i32, path: std.ffi.CStr, n: i32, destroy: u64) -> i32 = "sqlite3_bind_text"
+    fn integer(stmt: u64, i: i32, value: i64) -> i32 = "sqlite3_bind_int64"
+    fn real(stmt: u64, i: i32, value: f64) -> i32 = "sqlite3_bind_double"
+    fn number(stmt: u64, i: i32) -> i64 = "sqlite3_column_int64"
+    fn decimal(stmt: u64, i: i32) -> f64 = "sqlite3_column_double"
+}
+
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+
+// Upgrade the original macOS table in one transaction. Closing the
+// connection rolls back every change if any statement fails.
+priv fn schema(db: u64) -> bool needs { SQLite } {
+    let stmt: u64 = 0
+    if SQLite.prepare(db, c"PRAGMA user_version", -1, mut stmt, 0) != 0 { return false }
+    let version = if SQLite.step(stmt) == ROW { SQLite.number(stmt, 0) } else { -1i64 }
+    let _ = SQLite.finish(stmt)
+    if version != 0 { return version == 1 }
+    let sql = r#"BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS file_state (
+            path TEXT PRIMARY KEY, mode INTEGER NOT NULL CHECK(mode BETWEEN 0 AND 2),
+            selection_start INTEGER NOT NULL, selection_length INTEGER NOT NULL,
+            editor_y REAL NOT NULL, reader_y REAL NOT NULL);
+        ALTER TABLE file_state ADD COLUMN backward INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE file_state ADD COLUMN editor_top INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE file_state ADD COLUMN outline INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE file_state ADD COLUMN zoom INTEGER NOT NULL DEFAULT 100;
+        ALTER TABLE file_state ADD COLUMN utf16_range INTEGER NOT NULL DEFAULT 1;
+        PRAGMA user_version = 1;
+        COMMIT;"#
+    provide { std.mem.Arena } {
+        let script = std.ffi.CStr.from_str(sql) ?? { return false }
+        SQLite.exec(db, script, 0, 0, 0) == 0
+    }
+}
+
+priv fn connect(dir: str) -> Option<u64> needs { SQLite } {
+    if dir.is_empty() { return .None }
+    let db: u64 = 0
+    provide { std.mem.Arena } {
+        let file = std.ffi.CStr.from_str("$dir/state.sqlite3") ?? { return .None }
+        if SQLite.open(file, mut db) != 0 {
+            let _ = SQLite.close(db)
+            return .None
+        }
+    }
+    let _ = SQLite.timeout(db, 100)
+    if !schema(db) { let _ = SQLite.close(db); return .None }
+    .Some(db)
+}
+
+priv fn prepare(db: u64, sql: str, path: str) -> Option<u64> needs { SQLite, std.mem.Arena } {
+    if path.is_empty() { return .None }
+    let query = std.ffi.CStr.from_str(sql) ?? { return .None }
+    let key = std.ffi.CStr.from_str(path) ?? { return .None }
+    let stmt: u64 = 0
+    if SQLite.prepare(db, query, -1, mut stmt, 0) != 0 { return .None }
+    // The caller's arena outlives the statement (SQLITE_STATIC).
+    if SQLite.text(stmt, 1, key, -1, 0) != 0 { let _ = SQLite.finish(stmt); return .None }
+    .Some(stmt)
+}
+
+// Only a successful lookup with no row may fall back to legacy state.
+pub struct Unavailable {}
+
+pub fn load(dir: str, path: str) -> Option<Position> needs { SQLite } fails { Unavailable } {
+    if path.is_empty() { return .None }
+    let db = connect(dir) ?? { fail Unavailable {} }
+    defer SQLite.close(db)
+    provide { std.mem.Arena } {
+        let stmt = prepare(db, r#"SELECT mode, selection_start, selection_length, editor_y,
+            reader_y, backward, editor_top, outline, zoom, utf16_range FROM file_state WHERE path = ?"#, path) ?? { fail Unavailable {} }
+        defer SQLite.finish(stmt)
+        let result = SQLite.step(stmt)
+        if result == DONE { return .None }
+        if result != ROW { fail Unavailable {} }
+        let mode: Mode = match SQLite.number(stmt, 0) {
+            0 => .Edit, 1 => .Split, 2 => .Read, _ => { fail Unavailable {} }
+        }
+        let start = std.num.max(0i64, SQLite.number(stmt, 1)).to_u64()
+        let end = start + std.num.max(0i64, SQLite.number(stmt, 2)).to_u64()
+        let backward = SQLite.number(stmt, 5) != 0
+        .Some(Position {
+            mode, anchor: if backward { end } else { start }, caret: if backward { start } else { end }
+            editor_y: std.num.max(0.0f64, SQLite.decimal(stmt, 3))
+            page: std.num.max(0.0f64, SQLite.decimal(stmt, 4))
+            top: std.num.max(0i64, SQLite.number(stmt, 6)).to_u64()
+            outline: SQLite.number(stmt, 7) != 0
+            utf16_range: SQLite.number(stmt, 9) != 0
+            zoom: std.num.clamp(SQLite.number(stmt, 8), 80, 160).to_i32()
+        })
+    }
+}
+
+pub fn save(dir: str, path: str, p: Position) -> bool needs { SQLite } {
+    if path.is_empty() { return false }
+    let .Some(db) = connect(dir) else { return false }
+    defer SQLite.close(db)
+    provide { std.mem.Arena } {
+        let .Some(stmt) = prepare(db, r#"INSERT OR REPLACE INTO file_state
+            (path, mode, selection_start, selection_length, editor_y, reader_y, backward, editor_top, outline, zoom, utf16_range)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#, path) else { return false }
+        defer SQLite.finish(stmt)
+        let start = std.num.min(p.anchor, p.caret)
+        let length = std.num.max(p.anchor, p.caret) - start
+        SQLite.integer(stmt, 2, p.mode.index().to_i64()) == 0 &&
+            SQLite.integer(stmt, 3, start.to_i64()) == 0 &&
+            SQLite.integer(stmt, 4, length.to_i64()) == 0 &&
+            SQLite.real(stmt, 5, p.editor_y) == 0 &&
+            SQLite.real(stmt, 6, p.page) == 0 &&
+            SQLite.integer(stmt, 7, if p.anchor > p.caret { 1 } else { 0 }) == 0 &&
+            SQLite.integer(stmt, 8, p.top.to_i64()) == 0 &&
+            SQLite.integer(stmt, 9, if p.outline { 1 } else { 0 }) == 0 &&
+            SQLite.integer(stmt, 10, p.zoom.to_i64()) == 0 &&
+            SQLite.integer(stmt, 11, if p.utf16_range { 1 } else { 0 }) == 0 && SQLite.step(stmt) == DONE
+    }
+}

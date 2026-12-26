@@ -1,12 +1,14 @@
 namespace reader
 
 test "first save can be cancelled or completed before closing a tab" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let win = ui.Window.headless(.Light)
         let w = ui.Scene.open<Msg>(128, 800.0, 400.0)
         let a = Reader { tabs: [Tab { editor: Editor.new(""), article: Article {} }], pictures: Map.new() }
+        a.state_dir = dir.join("Greendale")?
+        std.os.mkdir_all(a.state_dir)?
         a.add(Tab.document("", "", 1), mut win, mut w)
         assert a.tab().mode == .Edit && a.tab().path.is_empty() && !a.tab().editor.rows.is_empty()
         a.tabs[a.index].editor.insert("# Troy")
@@ -28,12 +30,13 @@ test "first save can be cancelled or completed before closing a tab" {
         a.selected(.Save, path, mut win, mut w)
         a.advance(mut win, mut w)
         assert std.sys.Fs.read_text(path)? == "# Troy"
+        assert viewstate.load(a.state_dir, path)? is .Some(p) && p.mode == .Edit && p.caret == 6
         assert a.tabs.len() == 1 && a.index == 0 && !a.quit
     }
 }
 
 test "Save As copies unchanged source and only changes paths after successful replacement" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let win = ui.Window.headless(.Light)
@@ -41,9 +44,12 @@ test "Save As copies unchanged source and only changes paths after successful re
         let a = Reader { tabs: [Tab { editor: Editor.new(""), article: Article {} }], pictures: Map.new() }
         let from = dir.join("Troy.md")?
         let to = dir.join("Abed.md")?
+        a.state_dir = dir.join("Greendale")?
+        std.os.mkdir_all(a.state_dir)?
         std.sys.write_text(from, "# Troy")?
         std.sys.write_text(to, "# Abed")?
         a.add(Tab.document(from, "# Troy"), mut win, mut w)
+        a.tabs[a.index].zoom = 120
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
         assert a.prompt is .Choose(.Save)
@@ -55,6 +61,8 @@ test "Save As copies unchanged source and only changes paths after successful re
         a.save_requested = true
         a.advance(mut win, mut w)
         assert a.tab().path == to && std.sys.Fs.read_text(to)? == "# Troy"
+        assert viewstate.load(a.state_dir, to)? is .Some(p) && p.zoom == 120
+        a.tabs[a.index].zoom = 130
         a.tabs[a.index].editor.insert("Greendale\n")
         a.selected(.Save, dir.join("Study Room/Jeff.md")?, mut win, mut w)
         assert a.prompt is .Failed && a.tab().path == to && a.tab().editor.dirty()
@@ -62,11 +70,13 @@ test "Save As copies unchanged source and only changes paths after successful re
         a.save_requested = true
         a.advance(mut win, mut w)
         assert std.sys.Fs.read_text(to)? == "Greendale\n# Troy" && std.sys.Fs.read_text(from)? == "# Troy"
+        assert viewstate.load(a.state_dir, from)? is .Some(p) && p.zoom == 120
+        assert viewstate.load(a.state_dir, to)? is .Some(p) && p.zoom == 130
     }
 }
 
 test "Open commits only after a valid text selection and resets document navigation" {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let win = ui.Window.headless(.Light)

@@ -19,7 +19,7 @@ priv fn divider(mut v: ui.View<Msg>, key: str, gap: f32) {
     }
 }
 
-priv fn mode_button(mut v: ui.View<Msg>, mode: Mode, active: bool, width: f32) {
+priv fn mode_button(mut v: ui.View<Msg>, mode: viewstate.Mode, active: bool, width: f32) {
     let label = match mode { .Edit => "Edit", .Split => "Split", .Read => "Read" }
     let ink = rgb(if active { REDLINE } else { TOOL_INK })
     let face = if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
@@ -101,7 +101,7 @@ fn toolbar(a: Reader, mut v: ui.View<Msg>) {
             file_button(mut v, wide, compact)
             divider(mut v, "file-divider", if wide { 28.0 } else { 13.0 })
             let width = if wide { 78.0 } else if compact { 48.0 } else { 66.0 }
-            for mode in [Mode.Edit, .Split, .Read] {
+            for mode in [viewstate.Mode.Edit, .Split, .Read] {
                 mode_button(mut v, mode, a.tab().mode == mode, width)
             }
             v.spacer("gap", .Fill, .Fill)

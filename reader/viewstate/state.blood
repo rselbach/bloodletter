@@ -1,0 +1,82 @@
+namespace viewstate
+
+@derive(Copy, Eq, std.Json)
+pub enum Mode { Edit, Split, Read }
+
+pub fn Mode.index(m: Mode) -> u32 {
+    match m { .Edit => 0, .Split => 1, .Read => 2 }
+}
+
+// Keep positions in the editor's native units. Only convert when a different
+// editor opens a row, never scan the whole document on a scroll event.
+@derive(Copy, Eq, std.Json)
+pub struct Position {
+    mode: Mode = .Read
+    anchor: u64 = 0
+    caret: u64 = 0
+    utf16_range: bool = false
+    top: u64 = 0
+    page: f64 = 0.0
+    editor_y: f64 = 0.0
+    outline: bool = false
+    zoom: i32 = 100
+}
+
+pub fn units(s: str) -> u64 {
+    let count: u64 = 0
+    for c in s.chars() { count += if c > 65535 { 2 } else { 1 } }
+    count
+}
+
+priv fn byte_index(text: str, units: u64) -> u64 {
+    let at: u64 = 0
+    let left = units
+    while at < text.len() && left > 0 {
+        let ch = std.text.decode_char(text, at)
+        let size: u64 = if ch.len == 4 { 2 } else { 1 }
+        if left < size { break }
+        at += ch.len
+        left -= size
+    }
+    at
+}
+
+pub fn Position.utf8(p: Position, text: str) -> Position {
+    if !p.utf16_range { return p }
+    let anchor = byte_index(text, p.anchor)
+    let caret = if p.caret == p.anchor { anchor } else { byte_index(text, p.caret) }
+    Position { anchor, caret, utf16_range: false, ..p }
+}
+
+pub fn Position.utf16(p: Position, text: str) -> Position {
+    if p.utf16_range { return p }
+    let anchor = units(text[0..text.floor_char_boundary(std.num.min(p.anchor, text.len()))])
+    let caret = if p.caret == p.anchor { anchor } else {
+        units(text[0..text.floor_char_boundary(std.num.min(p.caret, text.len()))])
+    }
+    Position { anchor, caret, utf16_range: true, ..p }
+}
+
+// A pending write belongs to one document. Flush before changing paths,
+// closing a tab or quitting, even if the idle delay has not elapsed.
+pub struct Pending {
+    previous: Option<Position> = .None
+    deadline: u64 = 0
+}
+
+pub fn Pending.update(mut pending: Pending, p: Position) {
+    if pending.previous == .Some(p) { return }
+    pending.previous = .Some(p)
+    pending.deadline = std.perf.now_ns() + 300_000_000
+}
+
+pub fn Pending.write(mut pending: Pending, dir: str, path: str, flush: bool) needs { SQLite } {
+    if pending.deadline == 0 || (!flush && std.perf.now_ns() < pending.deadline) { return }
+    let .Some(p) = pending.previous else { return }
+    pending.deadline = 0
+    if dir.is_empty() || path.is_empty() { return }
+    if !save(dir, path, p) {
+        // Keep edits responsive if the database is busy or unavailable.
+        pending.deadline = std.perf.now_ns() + 5_000_000_000
+    }
+}

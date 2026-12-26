@@ -67,7 +67,6 @@ static NSUInteger lineNumber(NSString *s, NSUInteger pos) {
 @property NSButton *type, *list;
 @property NSMenu *outline;
 @property NSString *folder, *html;
-@property StateStore *store;
 @property BOOL ready, resetScroll, restoring;
 @property double editorY, readerY;
 @property NSUInteger documentID;
@@ -250,12 +249,9 @@ static Host *frontHost(void) {
 }
 - (void)rememberView {
     if (_restoring) return;
-    [_store update:(ViewState){
-        .mode = _modes.selectedSegment,
-        .selection = _editor.selectedRange,
-        .editorY = MAX(0, _scroll.contentView.bounds.origin.y),
-        .readerY = _readerY
-    }];
+    Command *last = controller.events.lastObject;
+    if (last.documentID != _documentID || ![last.action isEqual:@"view"])
+        [controller enqueue:@"view" from:self];
 }
 - (void)editorScrolled:(NSNotification *)note { [self rememberView]; }
 - (void)textViewDidChangeSelection:(NSNotification *)note {
@@ -437,7 +433,6 @@ uint64_t bl_create(bool separate) {
         host.documentID = ++controller.nextID;
         controller.hosts[@(host.documentID)] = host;
         current = host;
-        host.store = [StateStore new];
         host.outline = [NSMenu new];
         host.restoring = YES;
         NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
@@ -539,21 +534,27 @@ uint64_t bl_create(bool separate) {
     }
 }
 
-uint64_t bl_next(void) {
-    for (;;) {
-        @autoreleasepool {
-            if (controller.events.count) {
-                Command *event = controller.events.firstObject;
-                [controller.events removeObjectAtIndex:0];
-                current = event.documentID ? controller.hosts[@(event.documentID)] : frontHost();
-                if (event.documentID && !current) continue;
-                respond(event.action);
-                return current.documentID;
+uint64_t bl_next(uint64_t waitNS) {
+    @autoreleasepool {
+        NSDate *deadline = waitNS == UINT64_MAX ? NSDate.distantFuture :
+            [NSDate dateWithTimeIntervalSinceNow:waitNS / 1e9];
+        for (;;) {
+            @autoreleasepool {
+                if (controller.events.count) {
+                    Command *event = controller.events.firstObject;
+                    [controller.events removeObjectAtIndex:0];
+                    current = event.documentID ? controller.hosts[@(event.documentID)] : frontHost();
+                    if (event.documentID && !current) continue;
+                    respond(event.action);
+                    return current.documentID;
+                }
+                NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:deadline
+                                                      inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (!event) { respond(@""); return 0; }
+                [NSApp sendEvent:event];
+                [NSApp updateWindows];
+                if (deadline.timeIntervalSinceNow <= 0) { respond(@""); return 0; }
             }
-            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantFuture
-                                                  inMode:NSDefaultRunLoopMode dequeue:YES];
-            if (event) [NSApp sendEvent:event];
-            [NSApp updateWindows];
         }
     }
 }
@@ -566,8 +567,7 @@ void bl_focus(uint64_t identifier) {
 }
 
 static void closeHost(Host *host) {
-    [host.store flush];
-    host.store = nil;
+    host.restoring = YES;
     [NSNotificationCenter.defaultCenter removeObserver:host];
     [host.reader.configuration.userContentController removeScriptMessageHandlerForName:@"positionChanged"
                                                                           contentWorld:WKContentWorld.defaultClientWorld];
@@ -593,7 +593,6 @@ bool bl_install_update(bool restart) {
         if (!controller.updates) return !restart;
         NSMutableArray *paths = restart ? [NSMutableArray array] : nil;
         for (Host *host in controller.hosts.allValues) {
-            [host.store flush];
             NSString *path = host.window.representedURL.path;
             if (path) [paths addObject:path];
         }
@@ -611,23 +610,36 @@ void bl_stop(void) {
 }
 
 void bl_source(void) { @autoreleasepool { respond(current.editor.string); } }
-void bl_saved_as(const uint8_t *path, size_t len) {
-    @autoreleasepool { [current.store saveAs:string(path,len)]; }
+void bl_state_dir(void) {
+    @autoreleasepool {
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSURL *support = [files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+        NSURL *dir = [support URLByAppendingPathComponent:@"Bloodletter" isDirectory:YES];
+        BOOL ok = dir && [files createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        respond(ok ? dir.path : @"");
+    }
 }
 
-uint32_t bl_replace(const uint8_t *path, size_t len, const uint8_t *bytes, size_t n) {
+void bl_capture(uint64_t identifier, ViewState *state) {
+    @autoreleasepool {
+        Host *host = controller.hosts[@(identifier)];
+        state->selection = host.editor.selectedRange;
+        state->editorY = MAX(0, host.scroll.contentView.bounds.origin.y);
+        state->readerY = host.readerY;
+    }
+}
+
+void bl_replace(const uint8_t *bytes, size_t n, const ViewState *state) {
     @autoreleasepool {
         NSString *text = string(bytes,n);
-        ViewState state = [current.store openPath:string(path,len) text:text];
         current.editor.string = text;
         [current.editor.undoManager removeAllActions];
-        [current.editor setSelectedRange:state.selection];
-        current.editorY = state.editorY;
-        current.readerY = state.readerY;
+        [current.editor setSelectedRange:restoredSelection(text, state->selection)];
+        current.editorY = state->editorY;
+        current.readerY = state->readerY;
         [current updatePosition];
         current.resetScroll = YES;
         [current restoreFocus];
-        return (uint32_t)state.mode;
     }
 }
 void bl_present(const uint8_t *name, size_t n, const uint8_t *path, size_t len, bool dirty, uint32_t mode, uint32_t zoom) {

@@ -1,15 +1,5 @@
 namespace bloodletter
 
-// Byte offsets from md are monotonic for top-level blocks. AppKit ranges
-// count UTF-16 code units, including two units per non-BMP scalar.
-fn units(s: str) -> u64 {
-    let count: u64 = 0
-    for c in s.chars() {
-        count += if c > 65535 { 2 } else { 1 }
-    }
-    count
-}
-
 struct Heading {
     label: str
     level: u64
@@ -81,7 +71,7 @@ fn analyze(source: str) -> Page {
             }
             if !(event is .Heading { .. } | .Code { .. } | .Para { .. } | .Item { .. }) { continue }
             if span.start < byte { continue }
-            offset += units(source[byte..span.start])
+            offset += viewstate.units(source[byte..span.start])
             byte = span.start
             let raw = source[span.start..span.end]
             let color: u32 = 0
@@ -105,7 +95,7 @@ fn analyze(source: str) -> Page {
                 }
             }
             if color != 0 {
-                page.marks.push(Mark { start: offset, length: units(raw), rgb: color, bold: event is .Heading { .. } })
+                page.marks.push(Mark { start: offset, length: viewstate.units(raw), rgb: color, bold: event is .Heading { .. } })
             }
             if event is .Para { .. } { page.punctuation(raw, offset) }
         }

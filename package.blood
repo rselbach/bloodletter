@@ -1,15 +1,16 @@
 Package {
     name: "bloodletter"
     version: "0.1.0"
-    toolchain: "0.0.24"
     entry: "bloodletter.main"
-    deps: [Dep { name: "md", source: .Blood }]
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "viewstate", allow_ffi: true }
+    ]
     ffi: Ffi {
         symbols: ["bl_*"]
         macos: Link {
             c_sources: ["mac.m", "state.m"]
             c_flags: ["-fobjc-arc"]
-            libs: ["sqlite3"]
             frameworks: ["AppKit", "WebKit"]
         }
     }

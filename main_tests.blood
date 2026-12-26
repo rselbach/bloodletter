@@ -29,7 +29,7 @@ test "closing a tab keeps the other document IDs, edits and paths intact" {
     first.text = "Greendale"
     w.documents.push(move first)
     w.documents.push(Document { id: 15, path: "/Troy.md" })
-    w.documents.push(Document { id: 16, path: "/Abed.md", mode: 2 })
+    w.documents.push(Document { id: 16, path: "/Abed.md", mode: .Read })
 
     assert w.documents[0].name() == "Untitled.md"
     assert w.draft().name() == "Untitled 2.md"
@@ -40,6 +40,34 @@ test "closing a tab keeps the other document IDs, edits and paths intact" {
     assert w.index(15).is_none()
     assert w.open_id("/Troy.md").is_none()
     assert w.open_id("/Abed.md") is .Some(id) && id == 16
-    assert w.index(16) is .Some(j) && w.documents[j].mode == 2
+    assert w.index(16) is .Some(j) && w.documents[j].mode == .Read
     assert w.index(8) is .Some(j) && w.documents[j].text == "Greendale" && w.documents[j].dirty()
+}
+
+test "the AppKit adapter restores a UTF-16 selection and flushes independently due tabs" {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        let troy = Document { path: "/Troy.md", text: "Troy 🎥 and Abed" }
+        let abed = Document { path: "/Abed.md" }
+        let _ = troy.restore(dir)
+        assert troy.mode == .Read
+        troy.pending.update(viewstate.Position { mode: .Edit, anchor: 9, caret: 5, page: 40.0, zoom: 130 })
+        abed.pending.update(viewstate.Position { mode: .Split, editor_y: 12.0 })
+        troy.pending.deadline = 1
+        abed.pending.deadline = std.perf.now_ns() + 60_000_000_000
+        let w = Workspace { state_dir: dir.clone(), documents: [move troy, move abed] }
+        let delay = w.wait_ns()
+        assert delay > 0 && delay <= 60_000_000_000
+        assert viewstate.load(dir, "/Abed.md")?.is_none()
+        w.documents[1].pending.deadline = 1
+        assert w.wait_ns() == std.u64.MAX
+        assert viewstate.load(dir, "/Abed.md")? is .Some(p) && p.editor_y == 12.0
+        let reopened = Document { path: "/Troy.md", text: "Troy 🎥 and Abed" }
+        let state = reopened.restore(dir)
+        assert reopened.mode == .Edit && reopened.zoom == 130
+        assert state.start == 5 && state.length == 2 && state.reader_y == 40.0
+    }
 }

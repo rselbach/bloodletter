@@ -30,7 +30,7 @@ fn Frame.close(mut f: Frame) needs { ui.WindowHost } {
     f.win.close()
 }
 
-fn Frame.advance(mut f: Frame) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } {
+fn Frame.advance(mut f: Frame) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     f.a.advance(mut f.win, mut f.scene)
     f.scene.invalidate()
 }
@@ -47,7 +47,7 @@ fn Reader.ime_cursor(a: Reader, scene: ui.Scene<Msg>) -> ui.ImeCursor {
 
 fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: FrameCache,
     mut events: buf<ui.engine.HostEvent>, wait: u64)
-    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
     if cache.current != a.tab().path || cache.draft != a.tab().draft || cache.count_tabs != a.tabs.len() {
         cache.current = a.tab().path.clone()
         cache.draft = a.tab().draft
