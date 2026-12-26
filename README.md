@@ -79,8 +79,8 @@ your documents and view settings in place.
   the window. With multiple windows, Ctrl+Q and the window close button offer
   **Close Window** or **Quit All**. Cancelling a quit keeps all edits open.
 - New documents start in **Edit**. Files open in **Read** (Ctrl+3) on first use.
-  Use **Edit** (Ctrl+1) for Markdown source
-  or **Split** (Ctrl+2) to see the preview update as you type.
+  Use **Edit** (Ctrl+1) for the dark Markdown editor or **Split** (Ctrl+2)
+  to see the live preview on the same light background as **Read**.
 - Split places the editor on the left and the preview on the right. In narrow
   windows the preview moves below the editor. Scroll either pane independently
   and click a pane to give it keyboard focus.

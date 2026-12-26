@@ -1,0 +1,29 @@
+namespace reader
+
+// The source and window controls share the macOS dark palette. The
+// rendered document keeps its own paper and ink in every view mode.
+const EDITOR_BG: u32 = 0x202125
+const BAR_BG: u32 = 0x292a2e
+const CONTROL_BG: u32 = 0x36373e
+const ACTIVE_BG: u32 = 0x443235
+const SELECTION_BG: u32 = 0x263964
+const FOREGROUND: u32 = 0xe2e1df
+const SECONDARY: u32 = 0xbcbcc3
+const LINE_NUMBER: u32 = 0x92929a
+const ACCENT: u32 = 0xfa8070
+
+fn rgb(hex: u32) -> ui.Color {
+    ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0)
+}
+
+fn Ink.color(ink: Ink) -> u32 {
+    match ink {
+        .Plain => FOREGROUND
+        .Heading => 0xff9b86
+        .Marker => ACCENT
+        .Emphasis => 0xd3b8e4
+        .Code | .Checked => 0x89cabc
+        .Link => 0x94baf0
+        .Quote => 0xc8c6b6
+    }
+}

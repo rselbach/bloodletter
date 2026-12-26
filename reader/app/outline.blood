@@ -9,12 +9,12 @@ fn body_id() -> ui.Id { ui.key("window").child("body") }
 fn page_id() -> ui.Id { body_id().child("panes").child("page") }
 
 fn draw_outline(a: Reader, width: f32, mut v: ui.View<Msg>) {
-    let paper = v.style(ui.Style { bg: .Some(rgb(0xf2ede3)) })
-    let selected = v.style(ui.Style { bg: .Some(rgb(0xead8c8)), radius: 5.0 })
+    let background = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
+    let selected = v.style(ui.Style { bg: .Some(rgb(ACTIVE_BG)), radius: 5.0 })
     let pad = ui.Insets.xy(8.0, 12.0)
-    v.scroll("outline", ui.Box { w: .Fixed(width), h: .Fill, gap: 2.0, pad, style: paper }) { mut v =>
+    v.scroll("outline", ui.Box { w: .Fixed(width), h: .Fill, gap: 2.0, pad, style: background }) { mut v =>
         if a.tab().article.headings.is_empty() {
-            v.text("empty", "No headings", v.style(ui.Style { color: .Some(rgb(0x71675e)) }))
+            v.text("empty", "No headings", v.style(ui.Style { color: .Some(rgb(SECONDARY)) }))
         }
         for i in 0..a.tab().article.headings.len() {
             let h = a.tab().article.headings[i]
@@ -24,7 +24,7 @@ fn draw_outline(a: Reader, width: f32, mut v: ui.View<Msg>) {
             let face = if current || h.level == 1 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
             let style = v.style(ui.Style {
                 font: font(face, 14.0)
-                color: .Some(rgb(if current { 0x862f21 } else { 0x433a34 }))
+                color: .Some(rgb(if current { ACCENT } else { FOREGROUND }))
             })
             v.col_ix(i, ui.Box { pad: inset, style: if current { selected } else { ui.StyleId.none() } }) { mut v =>
                 v.text_box("title", h.label, .Fill, .Hug, style)

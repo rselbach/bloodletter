@@ -95,7 +95,7 @@ priv fn draw_panes(a: Reader, mut v: ui.View<Msg>) {
     }
     if a.tab().mode == .Edit { return }
     if a.tab().mode == .Split {
-        let divider = v.style(ui.Style { bg: .Some(rgb(0xd6ccbe)) })
+        let divider = v.style(ui.Style { bg: .Some(rgb(CONTROL_BG)) })
         v.rect("divider", ui.Box {
             w: if across { .Fixed(1.0) } else { .Fill }
             h: if across { .Fill } else { .Fixed(1.0) }

@@ -11,10 +11,6 @@ fn register_fonts(mut win: ui.Window) needs { ui.WindowHost } {
     }
 }
 
-fn rgb(hex: u32) -> ui.Color {
-    ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0)
-}
-
 fn font(face: u8, size: f32) -> ui.Font {
     ui.Font { face, size_pt: size, explicit_face: true }
 }

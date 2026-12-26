@@ -13,7 +13,7 @@ struct Workspace {
 // Blood derives the Wayland app ID from the initial title. Set the
 // document-specific title after opening so all windows share that ID.
 fn open_window() -> Option<ui.Window> needs { ui.WindowHost } {
-    let win = ui.Window.open(960.0, 820.0, "Blood Letter", .Light, .Standard {})
+    let win = ui.Window.open(960.0, 820.0, "Blood Letter", .Dark, .Standard {})
     if !win.is_open() { return .None }
     register_fonts(mut win)
     .Some(move win)

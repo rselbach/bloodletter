@@ -78,14 +78,14 @@ priv fn draw_line(text: str, row: Row, ink: [Ink], g: Grid, mut v: ui.View<Msg>)
 
 fn draw_source(e: Editor, g: Grid, bounds: ui.Rect, focused: bool, ink: [Ink], mut v: ui.View<Msg>) {
     let pad = ui.Insets { top: INSET }
-    let paper = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
-    let line_highlight = v.style(ui.Style { bg: .Some(rgb(0xf3ede1)) })
-    let number = v.style(ui.Style { font: g.number_face(), text_align: .Some(.Right), color: .Some(rgb(0x786e62)) })
-    let accent = v.style(ui.Style { font: g.number_face(), text_align: .Some(.Right), color: .Some(rgb(0x993a26)) })
-    let highlight = v.style(ui.Style { bg: .Some(rgb(0xf3d4be)) })
-    let caret = v.style(ui.Style { bg: .Some(rgb(0x993a26)) })
+    let background = v.style(ui.Style { bg: .Some(rgb(EDITOR_BG)) })
+    let line_highlight = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
+    let number = v.style(ui.Style { font: g.number_face(), text_align: .Some(.Right), color: .Some(rgb(LINE_NUMBER)) })
+    let accent = v.style(ui.Style { font: g.number_face(), text_align: .Some(.Right), color: .Some(rgb(ACCENT)) })
+    let highlight = v.style(ui.Style { bg: .Some(rgb(SELECTION_BG)) })
+    let caret = v.style(ui.Style { bg: .Some(rgb(ACCENT)) })
     let active = e.current()
-    v.col("source", ui.Box { w: .Fixed(bounds.w), h: .Fixed(bounds.h), pad, style: paper }) { mut v =>
+    v.col("source", ui.Box { w: .Fixed(bounds.w), h: .Fixed(bounds.h), pad, style: background }) { mut v =>
         for i in e.top..std.num.min(e.rows.len(), e.top + e.visible) {
             let row = e.rows[i]
             let selected = e.start() < e.end() && e.start() <= row.end && e.end() > row.start

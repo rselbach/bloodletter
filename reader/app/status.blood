@@ -19,8 +19,8 @@ fn Editor.cursor_label(e: Editor) -> str {
 
 fn status_bar(t: Tab, mut v: ui.View<Msg>) {
     let face = font(ui.FACE_REGULAR, 13.0)
-    let ink = v.style(ui.Style { font: face, color: .Some(rgb(0x655b50)) })
-    let paper = v.style(ui.Style { bg: .Some(rgb(0xeee7db)) })
+    let ink = v.style(ui.Style { font: face, color: .Some(rgb(SECONDARY)) })
+    let background = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
     let room = std.num.max(0.0, v.width() - 2.0 * INSET)
     let stats = statistics(t.article.words)
     let width = v.measure_text(stats, face)
@@ -28,7 +28,7 @@ fn status_bar(t: Tab, mut v: ui.View<Msg>) {
     let pos = if t.mode != .Read && v.width() >= 590.0 { t.editor.cursor_label() } else { "" }
     let show_pos = !pos.is_empty() && room >= v.measure_text(pos, face) + 2.0 * (width + INSET)
     let pad = ui.Insets { left: INSET, right: INSET }
-    v.row("status", ui.Box { h: .Fixed(STATUS_HEIGHT), align: .Center, pad, style: paper }) { mut v =>
+    v.row("status", ui.Box { h: .Fixed(STATUS_HEIGHT), align: .Center, pad, style: background }) { mut v =>
         if room >= width + format + INSET {
             // Equal side widths keep the position centered as the counts change.
             v.text_box("format", "Markdown", .Fixed(if show_pos { width } else { format }), .Hug, ink)

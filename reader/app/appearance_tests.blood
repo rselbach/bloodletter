@@ -1,0 +1,20 @@
+namespace reader
+
+test "every Markdown tone stays legible on the editor, current line and selection" {
+    for tone in [Ink.Plain, .Heading, .Marker, .Emphasis, .Code, .Link, .Quote, .Checked] {
+        for background in [EDITOR_BG, BAR_BG, SELECTION_BG] {
+            assert ui.tokens.meets_aa(tone.color(), background)
+        }
+    }
+    assert ui.tokens.meets_aa(LINE_NUMBER, EDITOR_BG)
+    assert ui.tokens.meets_aa(ACCENT, BAR_BG)
+}
+
+test "controls and status labels have sufficient contrast on dark surfaces" {
+    assert ui.tokens.meets_aa(ACCENT, ACTIVE_BG)
+    assert ui.tokens.meets_aa(ACCENT, CONTROL_BG)
+    for background in [BAR_BG, CONTROL_BG] {
+        assert ui.tokens.meets_aa(FOREGROUND, background)
+        assert ui.tokens.meets_aa(SECONDARY, background)
+    }
+}

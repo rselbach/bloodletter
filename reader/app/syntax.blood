@@ -5,19 +5,6 @@ namespace reader
 @derive(Copy, Eq)
 enum Ink { Plain, Heading, Marker, Emphasis, Code, Link, Quote, Checked }
 
-fn Ink.color(ink: Ink) -> u32 {
-    match ink {
-        .Plain => 0x312c29
-        .Heading => 0x922f22
-        .Marker => 0xad4329
-        .Emphasis => 0x773a82
-        .Code => 0x11685f
-        .Link => 0x245b91
-        .Quote => 0x765637
-        .Checked => 0x377342
-    }
-}
-
 priv fn paint(mut ink: Vec<Ink>, start: u64, end: u64, color: Ink) {
     for i in start..end { ink[i] = color }
 }
