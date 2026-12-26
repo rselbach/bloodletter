@@ -44,7 +44,9 @@ final class Updates: NSObject, BLUpdates {
         button.isBordered = false
         button.font = .systemFont(ofSize: 12, weight: .semibold)
         button.contentTintColor = accent
+        button.imagePosition = .imageLeading
         button.imageScaling = .scaleProportionallyDown
+        button.alignment = .left
         buttons.add(button)
         update(button)
         return button
@@ -54,8 +56,7 @@ final class Updates: NSObject, BLUpdates {
         button.isHidden = badge.isEmpty
         button.title = badge
         button.toolTip = "Blood Letter updates"
-        button.frame = NSRect(x: 84, y: 4, width: 148, height: 23)
-        button.alignment = .left
+        button.frame = NSRect(x: 84, y: 4, width: ceil(button.intrinsicContentSize.width), height: 23)
     }
 
     private func refresh() {
