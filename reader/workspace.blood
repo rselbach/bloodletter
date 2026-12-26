@@ -1,8 +1,9 @@
 Workspace {
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
     members: [
-        "app", "pkg/abi", "pkg/ansi", "pkg/color", "pkg/html", "pkg/image",
-        "pkg/md", "pkg/svg", "pkg/xml", "pkg/verify", "pkg/ui", "pkg/ui/authority",
-        "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens"
+        "app", "pkg/abi", "pkg/ansi", "pkg/color", "pkg/gpu", "pkg/html",
+        "pkg/image", "pkg/md", "pkg/motion", "pkg/svg", "pkg/xml",
+        "pkg/verify", "pkg/ui", "pkg/ui/authority", "pkg/ui/doc",
+        "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens"
     ]
 }

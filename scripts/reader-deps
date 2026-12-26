@@ -1,9 +1,9 @@
 #!/bin/sh
-# Blood's Linux UI emits ELF library records with inline assembly. Blood 0.0.23
-# permits that in workspace members but rejects it in external packages.
+# Keep Blood's Linux UI as a local workspace member so the Makefile can generate
+# optional text-input-v3 Wayland IME bindings into reader/pkg/ui/linux/third_party.
 set -eu
-commit=f3fc22cb0beab5bef698feaf274a7d472deb61af
-digest=c60354962c04f70e8a442c07977edf244d5383e2d626469df023f9e4fc55b4f9
+commit=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
+digest=8e19020cbab9370e42d8beb592cdd8453f30293e68ab4d5a31d6443ec38274bd
 if [ -e reader/pkg ]; then
   echo "reader/pkg already exists. Remove the old dependency tree first." >&2
   exit 1
@@ -14,7 +14,7 @@ curl -fsSL --retry 3 -o "${tmp}/blood.tar.gz" \
   "https://codeload.github.com/anomalyco/blood/tar.gz/${commit}"
 echo "${digest}  ${tmp}/blood.tar.gz" | sha256sum -c -
 set --
-for pkg in abi ansi color html image md svg xml verify ui; do
+for pkg in abi ansi color gpu html image md motion svg xml verify ui; do
   set -- "$@" "blood-${commit}/pkg/${pkg}"
 done
 tar -xzf "${tmp}/blood.tar.gz" -C "${tmp}" --strip-components=1 "$@"

@@ -49,7 +49,7 @@ and never replace themselves.
 
 ### Build from source
 
-Use Blood 0.0.23, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
+Use Blood 0.0.24, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
 install the development packages for Blood's Wayland and X11 backends.
 
 ```sh
@@ -79,11 +79,10 @@ make
 ```
 
 The first build downloads and verifies the pinned Blood sources for the
-[reader workspace](reader/workspace.blood). Blood 0.0.23 rejects inline assembly
-in external packages. Its Linux UI uses assembly to declare optional libraries,
-so the build uses the UI as a local workspace member in `reader/pkg`.
-With `wayland-protocols` installed, the build generates Blood’s optional
-text-input-v3 bindings for Wayland input methods.
+[reader workspace](reader/workspace.blood) in `reader/pkg`. With
+`wayland-protocols` installed, the build generates Blood’s optional
+text-input-v3 bindings into `reader/pkg/ui/linux/third_party` for Wayland
+input methods.
 
 ### Install and distribute
 
@@ -166,14 +165,13 @@ visibility and zoom. Blood Letter stores these settings by canonical file path
 in `$XDG_STATE_HOME/bloodletter` (normally `~/.local/state/bloodletter`).
 The state files contain no document text. Unsaved drafts stay in memory.
 
-Run `make test` to test the reader and the original Blood package. The latter
-also needs `blood toolchain install 0.0.22`.
+Run `make test` to test the reader and the original Blood package.
 
 ## macOS editor and reader
 
 ### Build and run
 
-Use Blood 0.0.22 and Xcode 26 or later on Apple silicon. The build uses Xcode’s
+Use Blood 0.0.24 and Xcode 26 or later on Apple silicon. The build uses Xcode’s
 asset compiler for the light and dark app icons. The app runs on macOS 15 or
 later. From this directory, build the locally signed app and open the sample.
 

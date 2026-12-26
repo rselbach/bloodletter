@@ -41,13 +41,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Blood 0.0.22 for Apple silicon
+      - name: Install Blood 0.0.24 for Apple silicon
         working-directory: ${{ runner.temp }}
         run: |
           [[ "$(uname -m)" == arm64 ]]
-          base=https://github.com/anomalyco/blood/releases/download/v0.0.22
-          curl -fsSL --retry 3 -o blood.tar.gz "${base}/blood-0.0.22-macos-arm64.tar.gz"
-          echo 'c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4  blood.tar.gz' | shasum -a 256 -c -
+          base=https://github.com/anomalyco/blood/releases/download/v0.0.24
+          curl -fsSL --retry 3 -o blood.tar.gz "${base}/blood-0.0.24-macos-arm64.tar.gz"
+          echo '092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7  blood.tar.gz' | shasum -a 256 -c -
           mkdir blood
           tar -xzf blood.tar.gz -C blood
           echo "${RUNNER_TEMP}/blood" >> "${GITHUB_PATH}"
@@ -108,12 +108,12 @@ jobs:
           - runner: ubuntu-24.04
             arch: x86_64
             blood_arch: x86_64
-            blood_sha: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+            blood_sha: e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
             wgpu_sha: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
           - runner: ubuntu-24.04-arm
             arch: aarch64
             blood_arch: arm64
-            blood_sha: d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
+            blood_sha: 668b100fa33ad18a6ecd06977bf758c0c24eccdcdf2ea8f813d37d83c7f483d9
             wgpu_sha: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
     runs-on: ${{ matrix.runner }}
     name: Linux (${{ matrix.arch }})
@@ -132,14 +132,14 @@ jobs:
             libfreetype-dev libharfbuzz-dev libfontconfig-dev
           echo /usr/lib/llvm-19/bin >> "${GITHUB_PATH}"
 
-      - name: Install Blood 0.0.23 and wgpu-native v29.0.1.1
+      - name: Install Blood 0.0.24 and wgpu-native v29.0.1.1
         working-directory: ${{ runner.temp }}
         run: |
           [[ "$(uname -m)" == "${{ matrix.arch }}" ]]
-          blood=https://github.com/anomalyco/blood/releases/download/v0.0.23
+          blood=https://github.com/anomalyco/blood/releases/download/v0.0.24
           wgpu=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
           curl -fsSL --retry 3 -o blood.tar.gz \
-            "${blood}/blood-0.0.23-linux-${{ matrix.blood_arch }}.tar.gz"
+            "${blood}/blood-0.0.24-linux-${{ matrix.blood_arch }}.tar.gz"
           curl -fsSL --retry 3 -o wgpu.zip \
             "${wgpu}/wgpu-linux-${{ matrix.arch }}-release.zip"
           echo '${{ matrix.blood_sha }}  blood.tar.gz' | sha256sum -c -

@@ -4,8 +4,8 @@ app: reader-deps
 	cd reader && blood build reader.main -o ../bloodletter
 
 test: reader-deps
-	BLOOD_TOOLCHAIN=0.0.22 blood pkg fetch
-	BLOOD_TOOLCHAIN=0.0.22 blood test
+	blood pkg fetch
+	blood test
 	cd reader && blood test app/
 
 PREFIX ?= $(HOME)/.local
