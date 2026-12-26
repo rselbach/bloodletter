@@ -22,11 +22,29 @@ sha256sum -c "${archive}.sha256" &&
 ```
 
 The archives are built on Ubuntu 24.04 and bundle wgpu-native. You need
-the Wayland and X11 libraries, GLib/GIO, HarfBuzz, FreeType, Fontconfig,
-fonts and a Vulkan driver. The installer puts the app under `~/.local` and
-adds a desktop entry and a `bl` shortcut when available. Add `~/.local/bin`
-to your `PATH` to use it.
+the Wayland and X11 libraries, GLib/GIO, OpenSSL 3, HarfBuzz, FreeType,
+Fontconfig, fonts and a Vulkan driver. Updates use `curl` and GNU tar.
+The installer puts the app under `~/.local` and adds a desktop entry and a
+`bl` shortcut when available. Add `~/.local/bin` to your `PATH` to use it.
 Run `./install uninstall` from the extracted directory to remove the app.
+
+### Updates
+
+Choose **File → Check for Updates…** to see your version and check for a
+newer stable release. You can also run `bl --version`. Stable builds check
+automatically ten seconds after launch and hourly while open.
+
+For a writable, user-owned installation under `~/.local`, Blood Letter verifies
+the signed feed, downloads the archive for your architecture, and checks its
+size and SHA-256. Click **Update ready** in the status bar to read the release
+notes or restart. **Keep Working** leaves the update ready for the next
+normal quit. Cancelling a save prompt cancels the restart.
+
+Once all windows approve closing, Blood Letter tests the new executable’s
+version and swaps the executable and renderer together. Restart reopens
+your saved files. Custom prefixes and read-only installations offer the
+release page instead. Source builds and prereleases only check manually
+and never replace themselves.
 
 ### Build from source
 
@@ -36,7 +54,7 @@ install the development packages for Blood's Wayland and X11 backends.
 ```sh
 sudo apt install make curl clang lld libwayland-dev libxkbcommon-dev libxcb1-dev \
   libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
-  fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev xdg-desktop-portal
+  fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev libssl-dev xdg-desktop-portal
 ```
 
 On Ubuntu 24.04, use `clang-19 lld-19` in the command above and run
@@ -201,14 +219,16 @@ A tag such as `v0.2.0-rc.1` creates a prerelease.
 
 The [release workflow](.github/workflows/release.yml) tests and builds each
 target on a native runner. It installs each Linux archive into a temporary
-directory and checks the desktop entry, bundled renderer and launcher.
+directory and checks the desktop entry, bundled renderer, launcher and
+atomic update. Both platforms use the Actions run number to order updates.
 All three builds must pass before publication.
 
-On macOS the app uses the numeric part of the tag as its version and the
-Actions run number as its build number. The workflow signs and notarizes
-the app and disk image, staples both and verifies the packaged copies.
+On macOS the app uses the numeric part of the tag as its version.
+The workflow signs and notarizes the app and disk image, staples both and
+verifies the packaged copies.
 Stable tags also publish [update.json](https://rselbach.github.io/bloodletter/update.json)
-through GitHub Pages after checking the published downloads. Keep the Apple
-credentials and `SPARKLE_EDDSA_PRIVATE_KEY` in the tag-restricted `release`
-environment. The signing tool checks that the Ed25519 key matches the public
-key in `updates/Feed.swift`. Preserve increasing workflow run numbers across releases.
+through GitHub Pages after checking the published downloads for both platforms.
+Keep the Apple credentials and `SPARKLE_EDDSA_PRIVATE_KEY` in the tag-restricted
+`release` environment. The signing tool checks that the Ed25519 key matches
+the public key in `updates/Feed.swift`. Keep the same public key in
+`reader/app/updates.c` and preserve increasing workflow run numbers across releases.

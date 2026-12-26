@@ -21,7 +21,7 @@ install dist: app
 	  cp linux/install linux/blood-letter.desktop linux/LICENSE.* bloodletter "$$dir/"; \
 	  cp assets/transparent.png "$$dir/blood-letter.png"; \
 	  cp /usr/local/lib/libwgpu_native.so "$$dir/"; \
-	  patchelf --set-rpath '$$ORIGIN/../lib/bloodletter' "$$dir/bloodletter"; \
+	  patchelf --set-rpath '$$ORIGIN' "$$dir/bloodletter"; \
 	  if [ "$@" = dist ]; then \
 	    tar -czf "$(archive).tar.gz" -C "$$tmp" "$(archive)"; \
 	  else \

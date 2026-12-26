@@ -1,0 +1,5 @@
+namespace reader
+
+// The tagged release build substitutes these values before compilation.
+const VERSION: str = "development"
+const BUILD: u64 = 0

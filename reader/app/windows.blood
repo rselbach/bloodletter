@@ -1,13 +1,14 @@
 namespace reader
 
 @derive(Copy)
-enum WindowAction { None, New, Detach, Merge, Quit }
+enum WindowAction { None, New, Detach, Merge, Quit, Check, Restart }
 
 struct Workspace {
     frames: Vec<Frame>
     active: u64 = 0
     drafts: u64 = 0
     quitting: bool = false
+    updater: Updater = Updater {}
 }
 
 // Blood derives the Wayland app ID from the initial title. Set the
@@ -78,6 +79,7 @@ fn Workspace.quit_all(mut ws: Workspace) needs { ui.WindowHost, std.sys.Fs, std.
 
 fn Workspace.cancel_quit(mut ws: Workspace) needs { Portal } {
     ws.quitting = false
+    ws.updater.restart = false
     Portal.cancel()
     for f in mut ws.frames {
         f.a.quit = false
@@ -171,7 +173,7 @@ fn Frame.present_window(mut f: Frame) needs { Desktop, ui.WindowHost } {
 }
 
 fn run(move tabs: Vec<Tab>, move dir: str) -> u8
-    needs { Desktop, Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
+    needs { Desktop, Portal, UpdateHost, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
     let .Some(win) = open_window() else {
         std.sys.Stdio.eprintln("Blood Letter couldn't open a window. Check the display and Vulkan driver.")
         return 2
@@ -179,9 +181,12 @@ fn run(move tabs: Vec<Tab>, move dir: str) -> u8
     defer Portal.cancel()
     let drafts: u64 = if tabs[0].path.is_empty() { 1 } else { 0 }
     let ws = Workspace { frames: [Frame.new(move win, move tabs, dir)], drafts }
+    ws.updater.start(std.perf.now_ns())
+    defer UpdateHost.stop()
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     while !ws.frames.is_empty() {
         ws.launch()
+        ws.updates()
         let wait: u64 = 16
         for i in 0..ws.frames.len() {
             ws.dialog(i)
@@ -203,16 +208,29 @@ fn run(move tabs: Vec<Tab>, move dir: str) -> u8
             let action = ws.frames[i].a.action
             ws.frames[i].a.action = .None
             if action is .None { continue }
-            if (action is .Merge | .Quit) && ws.busy() { ws.frames[i].issue(.Busy); break }
+            if (action is .Merge | .Quit | .Restart) && ws.busy() { ws.frames[i].issue(.Busy); break }
             match action {
                 .New | .Detach => ws.spawn(i, action is .Detach)
                 .Merge => ws.merge(i)
                 .Quit => ws.quit_all()
+                .Check => {
+                    ws.updater.check(std.perf.now_ns())
+                    ws.frames[i].issue(.Updates)
+                }
+                .Restart => if ws.updater.status == .Ready {
+                    ws.updater.restart = true
+                    ws.quit_all()
+                }
                 .None => {}
             }
             break
         }
         if ws.quitting && (ws.frames.any { f => !f.a.quit }) { continue }
+        if (ws.frames.all { f => f.a.quit }) && !ws.install() {
+            ws.cancel_quit()
+            ws.frames[ws.active].issue(.Updates)
+            continue
+        }
         let i = ws.frames.len()
         while i > 0 {
             i -= 1

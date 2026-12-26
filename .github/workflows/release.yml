@@ -30,7 +30,7 @@ jobs:
           fi
 
   build:
-    needs: validate
+    needs: linux
     runs-on: macos-26
     environment: release
     timeout-minutes: 45
@@ -73,6 +73,14 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: scripts/release-macos.sh
 
+      - name: Collect Linux archives for signing
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bloodletter-linux-*
+          path: ${{ runner.temp }}/linux
+          merge-multiple: true
+
       - name: Sign the stable update feed
         if: ${{ !contains(github.ref_name, '-') }}
         env:
@@ -82,7 +90,7 @@ jobs:
           output="${RUNNER_TEMP}/release"
           minimum="$(plutil -extract LSMinimumSystemVersion raw Info.plist)"
           "${RUNNER_TEMP}/sign-feed" "${GITHUB_REF_NAME#v}" "${GITHUB_RUN_NUMBER}" \
-            "${minimum}" "${output}" <<<"${SIGNING_KEY}" > "${output}/update.json"
+            "${minimum}" "${output}" "${RUNNER_TEMP}/linux" <<<"${SIGNING_KEY}" > "${output}/update.json"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -119,7 +127,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-19 lld-19 patchelf desktop-file-utils libglib2.0-dev \
+            clang-19 lld-19 patchelf desktop-file-utils libglib2.0-dev libssl-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libfreetype-dev libharfbuzz-dev libfontconfig-dev
           echo /usr/lib/llvm-19/bin >> "${GITHUB_PATH}"
@@ -235,8 +243,9 @@ jobs:
           jq -er '.payload | @base64d | fromjson' site/update.json > candidate.json
           jq -e --arg version "${tag#v}" --argjson build "${build}" \
             '.version == $version and .build == $build and .channel == "stable"' candidate.json
-          gh release download "${tag}" --pattern '*.zip' --pattern '*.dmg' --dir downloads
-          jq -er '.artifacts[] | "\(.sha256)  downloads/\(.url | split("/") | last)"' \
+          gh release download "${tag}" --pattern '*.zip' --pattern '*.dmg' \
+            --pattern 'Bloodletter-*-linux-*.tar.gz' --dir downloads
+          jq -er '(.artifacts + (.linux // []))[] | "\(.sha256)  downloads/\(.url | split("/") | last)"' \
             candidate.json | sha256sum -c -
 
       - name: Prevent an older build replacing the stable feed

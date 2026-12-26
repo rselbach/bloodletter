@@ -14,7 +14,7 @@ enum Next { Stay, New, Select(u64), Close(u64), Remove, Quit(u64) }
 enum Chooser { Open, Save }
 
 @derive(Copy)
-enum Prompt { None, Files, Windows, Reviewing, Close, Conflict, ReplaceFile, Failed, OpenFailed, AlreadyOpen, WindowFailed, Busy, Unavailable, Choose(Chooser), Waiting(Chooser) }
+enum Prompt { None, Files, Updates, Windows, Reviewing, Close, Conflict, ReplaceFile, Failed, OpenFailed, AlreadyOpen, WindowFailed, Busy, Unavailable, Choose(Chooser), Waiting(Chooser) }
 
 fn Reader.cancel(mut a: Reader) {
     a.prompt = .None

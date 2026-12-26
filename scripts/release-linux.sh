@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # Test the Linux workspace and stage a verified archive for the tagged release.
 set -euo pipefail
+umask 022
 
-: "${RUNNER_TEMP:?}" "${GITHUB_REF_NAME:?}"
+: "${RUNNER_TEMP:?}" "${GITHUB_REF_NAME:?}" "${GITHUB_RUN_NUMBER:?}"
+[[ "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+[[ "${GITHUB_RUN_NUMBER}" =~ ^[1-9][0-9]*$ ]]
 arch="$(uname -m)"
 archive="bloodletter-linux-${arch}"
 filename="Bloodletter-${GITHUB_REF_NAME#v}-linux-${arch}.tar.gz"
 output="${RUNNER_TEMP}/release"
 staging="$(mktemp -d "${RUNNER_TEMP}/bloodletter.XXXXXXXX")"
-trap 'rm -rf -- "${staging}"' EXIT
+metadata="${PWD}/reader/app/version.blood"
+cp "${metadata}" "${staging}/version.blood"
+trap 'cp "${staging}/version.blood" "${metadata}"; rm -rf -- "${staging}"' EXIT
+version="${GITHUB_REF_NAME#v}"
+sed -i -e "s/\"development\"/\"${version}\"/" \
+  -e "s/BUILD: u64 = 0/BUILD: u64 = ${GITHUB_RUN_NUMBER}/" "${metadata}"
 
 # Avoid Blood's default AVX2 and ARMv8.2 requirements for distributed binaries.
 export BLOOD_CPU=generic
@@ -34,6 +42,18 @@ if [[ ! "${renderer}" -ef "${prefix}/lib/bloodletter/libwgpu_native.so" ]]; then
   exit 1
 fi
 "${prefix}/bin/bl" --help
+expected="Blood Letter ${version} (build ${GITHUB_RUN_NUMBER})"
+[[ "$("${prefix}/bin/bl" --version)" == "${expected}" ]]
+
+# Exercise the same atomic replacement as a user-local upgrade before publishing.
+home="${staging}/home"
+runtime="${home}/.local/lib/bloodletter"
+mkdir -p "${runtime}"
+read -r -a gio <<<"$(pkg-config --cflags --libs gio-2.0)"
+clang -std=c23 -Wall -Wextra linux/update_tests.c -o "${runtime}/bloodletter" \
+  "${gio[@]}" -lcrypto
+HOME="${home}" "${runtime}/bloodletter" "${archive}.tar.gz" "${expected}"$'\n'
+[[ "$("${runtime}/bloodletter" --version)" == "${expected}" ]]
 
 mkdir "${output}"
 mv "${archive}.tar.gz" "${output}/${filename}"

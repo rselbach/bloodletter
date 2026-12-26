@@ -59,6 +59,15 @@ private func rejects(_ operation: () throws -> Void) {
         let payload = try JSONEncoder().encode(release)
         let envelope = try signed(payload)
         let checked = try Feed.open(envelope, key: key)
+        var combined = release
+        combined.linux = LinuxArtifact.architectures.map { arch in
+            LinuxArtifact(arch: arch, url: LinuxArtifact.download(version, arch),
+                          size: data.count, sha256: Artifact.digest(data))
+        }
+        let crossPlatform = try Feed.open(signed(JSONEncoder().encode(combined)), key: key)
+        precondition(crossPlatform.linux?.count == 2 && crossPlatform.artifacts.count == 2)
+        combined.linux = Array(repeating: combined.linux![0], count: 2)
+        rejects { _ = try Feed.open(signed(JSONEncoder().encode(combined)), key: key) }
         let zip = try checked.candidate(build: 1, os: "26.1", writable: true)
         let dmg = try checked.candidate(build: 1, os: "15.0", writable: false)
         let old = try checked.candidate(build: 3, os: "26.0", writable: true)

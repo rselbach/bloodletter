@@ -39,6 +39,20 @@ struct Artifact: Codable {
     }
 }
 
+// Older Mac clients validate the exact contents of artifacts. Keep Linux
+// downloads in a separate, signed field so those clients can still upgrade.
+struct LinuxArtifact: Codable {
+    let arch: String
+    let url: URL
+    let size: Int
+    let sha256: String
+
+    static let architectures = ["aarch64", "x86_64"]
+    static func download(_ version: String, _ arch: String) -> URL {
+        URL(string: "\(Release.repository)/download/v\(version)/Bloodletter-\(version)-linux-\(arch).tar.gz")!
+    }
+}
+
 struct Release: Codable {
     static let id = "local.bloodletter.editor"
     static let repository = "https://github.com/rselbach/bloodletter/releases"
@@ -48,6 +62,7 @@ struct Release: Codable {
     let published_at: String
     let notes_url: URL
     let artifacts: [Artifact]
+    var linux: [LinuxArtifact]?
 
     static func download(_ version: String, _ ext: String) -> URL {
         URL(string: "\(repository)/download/v\(version)/Bloodletter-\(version)-macos-arm64.\(ext)")!
@@ -60,6 +75,15 @@ struct Release: Codable {
               notes_url.absoluteString == "\(Self.repository)/tag/v\(version)",
               artifacts.map(\.kind).sorted() == ["app-zip", "dmg"]
         else { throw UpdateError.invalid }
+        if let linux {
+            guard linux.map(\.arch).sorted() == LinuxArtifact.architectures else { throw UpdateError.invalid }
+            for item in linux {
+                guard item.url == LinuxArtifact.download(version, item.arch),
+                      (1...128*1024*1024).contains(item.size),
+                      item.sha256.wholeMatch(of: #/[0-9a-f]{64}/#) != nil
+                else { throw UpdateError.invalid }
+            }
+        }
         for item in artifacts {
             let ext = item.kind == "app-zip" ? "zip" : "dmg"
             guard item.os == "macos", item.arch == "arm64",

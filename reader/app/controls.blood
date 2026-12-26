@@ -57,7 +57,33 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
             action(mut v, "Open…", 160.0, false, .OpenFile)
             action(mut v, "Save", 160.0, false, .Save)
             action(mut v, "Save As…", 160.0, false, .SaveAs)
+            action(mut v, "Check for Updates…", 160.0, false, .Window(.Check))
             action(mut v, "Cancel", 160.0, false, .Cancel)
+        }
+        return
+    }
+    if prompt is .Updates {
+        let detail = match a.update {
+            .Idle | .Checking => "Checking for updates…"
+            .Current => "You’re up to date."
+            .Downloading => "Downloading Blood Letter ${a.version}…"
+            .Ready => "Blood Letter ${a.version} is ready. Restart now or install on quit."
+            .Manual => "Blood Letter ${a.version} is available from GitHub Releases."
+            .Failed => if a.version.is_empty() { "Couldn’t check for updates. Try again later." }
+                else { "Couldn’t download and verify Blood Letter ${a.version}." }
+            .InstallFailed => "Couldn’t install Blood Letter ${a.version}. You can download it from GitHub."
+            .RestartFailed => "Blood Letter ${a.version} is installed. Quit and reopen the app to use it."
+        }
+        v.col("updates", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
+            v.text_box("installed", release_label(VERSION, BUILD), .Fill, .Hug, ink)
+            v.text_box("message", detail, .Fill, .Hug, ink)
+            if a.update is .Ready | .Manual | .Downloading | .InstallFailed {
+                let url = "$RELEASES/tag/v${a.version}"
+                action(mut v, if a.update is .Manual | .InstallFailed { "View Release" } else { "Release Notes" }, 170.0, false, .Open(url))
+            }
+            if a.update == .Ready { action(mut v, "Restart & Update", 170.0, true, .Window(.Restart)) }
+            if a.update == .Failed { action(mut v, "Try Again", 170.0, true, .Window(.Check)) }
+            action(mut v, "Keep Working", 170.0, false, .Cancel)
         }
         return
     }
