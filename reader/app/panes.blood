@@ -87,7 +87,9 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
         }
         let send = if ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_DOWN { source }
             else { a.source_focused() || a.tab().editor.dragging }
+        let digits = a.tab().editor.gutter_digits()
         if send && a.tabs[a.index].editor.input(win, a.grid, panes.source, ev) {
+            if digits != a.tab().editor.gutter_digits() { a.resize_source(win, scene) }
             a.tabs[a.index].follow = if ev.kind == ui.engine.EV_SCROLL { .Top } else { .Caret }
             scene.invalidate()
             return
@@ -105,6 +107,12 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
 
 fn Reader.resize_source(mut a: Reader, win: ui.Window, scene: ui.Scene<Msg>) needs { ui.WindowHost } {
     let bounds = layout(a.tab().mode, scene.vp().w, scene.vp().h, a.tab().outline, a.tabs.len()).source
-    a.grid = grid(bounds.w, a.tab().zoom, win)
-    a.tabs[a.index].editor.resize(a.grid, bounds)
+    // Standalone CRs also break lines. After the first reflow the count
+    // is exact and independent of wrapping.
+    loop {
+        let digits = a.tab().editor.gutter_digits()
+        a.grid = grid(bounds.w, a.tab().zoom, digits, win)
+        a.tabs[a.index].editor.resize(a.grid, bounds)
+        if digits == a.tab().editor.gutter_digits() { break }
+    }
 }

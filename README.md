@@ -87,6 +87,8 @@ your documents and view settings in place.
 - Toggle **Outline** with Ctrl+Shift+O or hide it with Escape. The heading list
   updates as you type and highlights the current section as you scroll. Click a
   heading to jump to it. In Split, both panes move to the heading.
+- Edit and Split number each source line once. The current line stays highlighted
+  across all its wrapped rows.
 - Edit and Split highlight Markdown as you type. Headings, list markers, tasks,
   quotes, links, images, emphasis and code stay visible in the source.
   Fenced code uses a single color regardless of language.

@@ -115,3 +115,19 @@ test "save shortcuts cannot confirm a conflict and Escape keeps the edited sourc
     scene.input_with(mut a, .Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } }, draw, on)
     assert a.save_requested && a.prompt is .Close && !a.quit
 }
+
+test "logical lines survive wrapping, blank lines and mixed line endings" {
+    let e = Editor.new("Troy Abed\r\n\rAnnie\n")
+    e.columns = 5
+    e.reflow()
+    assert e.rows.len() == 5
+    assert e.rows[0].line == 1 && e.rows[1].line == 1
+    assert e.rows[2].line == 2 && e.rows[2].start == e.rows[2].end
+    assert e.rows[3].line == 3 && e.rows[4].line == 4
+    e.hit(1, 2, false)
+    assert e.rows[e.current()].line == 1
+    e.columns = 80
+    e.reflow()
+    assert e.rows.len() == 4 && e.rows[e.current()].line == 1
+    assert e.rows[3].line == 4 && e.rows[3].start == e.doc.len()
+}

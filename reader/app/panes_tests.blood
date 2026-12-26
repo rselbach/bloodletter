@@ -146,3 +146,52 @@ test "opening the outline keeps a scrolled editor in place and offsets source cl
         assert a.tab().editor.selection.caret == a.tab().article.headings[1].offset
     }
 }
+
+test "the gutter labels only the first row and stays separate from text and the caret" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("", "Troy Abed\n\nAnnie\n", 1)], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 400.0, 174.0)
+        let win = ui.Window.headless(.Light)
+        a.resize_source(win, w)
+        a.tabs[0].editor.columns = 5
+        a.tabs[0].editor.reflow()
+        a.tabs[0].editor.hit(1, 0, false)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let source = body_id().child("panes").child("source")
+        let label = w.rect_of(source.index(0).child("number")) ?? { assert false; return }
+        let text = w.rect_of(source.index(0).child("line").child("0")) ?? { assert false; return }
+        let caret = w.rect_of(source.index(1).child("mark").child("ink")) ?? { assert false; return }
+        assert label.right() < text.x && text.x == a.grid.left && caret.x == text.x
+        assert w.rect_of(source.index(1).child("number")).is_none()
+        assert w.rect_of(source.index(2).child("number")).is_some()
+        route(mut a, mut win, mut w, event(ui.engine.EV_MOVE, 100 * 16, 70 * 16, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_SCROLL, 0, -384, 0))
+        assert a.tab().editor.top == 1
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.rect_of(source.index(1).child("number")).is_none()
+        assert w.rect_of(source.index(2).child("number")) is .Some(r) && r.y == label.y + a.grid.height
+        assert w.rect_of(source.index(4).child("number")).is_some()
+    }
+}
+
+test "a new digit widens the gutter and keeps Split clicks aligned through undo" {
+    provide { ui.WindowHost } {
+        let text = "Troy"
+        for i in 0..98 { text.push("\n") }
+        let a = Reader { tabs: [Tab.document("", text, 1)], pictures: Map.new() }
+        a.tabs[0].mode = .Split
+        let w = ui.Scene.open<Msg>(128, 800.0, 360.0)
+        let win = ui.Window.headless(.Light)
+        a.resize_source(win, w)
+        let before = a.grid.left
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 13, 0, 0))
+        assert a.tab().editor.gutter_digits() == 3 && a.grid.left > before
+        let x = ((a.grid.left + 2.0 * a.grid.cell) * 16.0).to_i32()
+        let y = ((BAR + INSET + a.grid.height * 1.5) * 16.0).to_i32()
+        route(mut a, mut win, mut w, event(ui.engine.EV_DOWN, x, y, 0))
+        route(mut a, mut win, mut w, event(ui.engine.EV_UP, x, y, 0))
+        assert a.tab().editor.selection.caret == 3
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 'z', 0, 1))
+        assert a.grid.left == before && !a.tab().editor.dirty()
+    }
+}
