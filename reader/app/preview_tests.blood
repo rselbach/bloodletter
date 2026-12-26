@@ -145,3 +145,51 @@ test "selecting inside one link suppresses navigation but a plain click opens it
         assert a.url == "https://greendale.edu"
     }
 }
+
+test "toolbar controls fit without moving the document or losing the unsaved indicator" {
+    let a = Reader { tabs: [Tab.document("", "", 1)], pictures: Map.new() }
+    a.tabs[0].editor.insert("Greendale")
+    let w = ui.Scene.open<Msg>(256, 960.0, 400.0)
+    let win = ui.Window.headless(.Dark)
+    let tools = ui.key("window").child("tools")
+    for width in [320.0f32, 370.0, 430.0, 431.0, 566.0, 640.0, 960.0] {
+        w.input_with(mut a, .Resize { width, height: 400.0 }, draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let right = 0.0f32
+        for key in ["File", "Edit", "Split", "Read", "Outline", "Aa", "dirty", "Save"] {
+            let rect = w.rect_of(tools.child(key))
+            if (key == "Aa" && width < 370.0) || (key == "dirty" && width <= 565.0) {
+                assert rect.is_none()
+                continue
+            }
+            let .Some(r) = rect else { assert false; return }
+            assert r.x >= right && r.w > 0.0 && r.right() <= width
+            right = r.right()
+        }
+        assert w.rect_of(body_id()) is .Some(body) && body.y == BAR
+    }
+}
+
+test "toolbar icons activate the whole control and Outline stays independent of mode" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "# Greendale")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 720.0, 400.0)
+        let win = ui.Window.headless(.Dark)
+        let tools = ui.key("window").child("tools")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.rect_of(tools.child("Save")).is_none()
+        for icon in [tools.child("Outline").child("icon"), tools.child("Split").child("content").child("icon")] {
+            let r = w.rect_of(icon) ?? { assert false; return }
+            for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+                route(mut a, mut win, mut w, pointer(kind, r.x + r.w / 2.0, r.y + r.h / 2.0))
+            }
+            let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        }
+        assert a.tab().outline && a.tab().mode == .Split
+        assert w.rect_of(tools.child("Save")).is_some()
+        assert w.rect_of(tools.child("Read").child("line")).is_none()
+        assert w.rect_of(tools.child("Split").child("line")).is_some()
+        assert w.a11y.speak(tools.child("Split")).contains("checked")
+        assert w.a11y.speak(tools.child("Outline")).contains("expanded")
+    }
+}

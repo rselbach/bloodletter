@@ -11,6 +11,9 @@ test "every Markdown tone stays legible on the editor, current line and selectio
 }
 
 test "controls and status labels have sufficient contrast on dark surfaces" {
+    for ink in [TOOL_INK, REDLINE, SECONDARY] {
+        assert ui.tokens.meets_aa(ink, TOOL_BG)
+    }
     assert ui.tokens.meets_aa(ACCENT, ACTIVE_BG)
     assert ui.tokens.meets_aa(ACCENT, CONTROL_BG)
     for background in [BAR_BG, CONTROL_BG] {

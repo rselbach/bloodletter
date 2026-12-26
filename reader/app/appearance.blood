@@ -11,6 +11,9 @@ const FOREGROUND: u32 = 0xe2e1df
 const SECONDARY: u32 = 0xbcbcc3
 const LINE_NUMBER: u32 = 0x92929a
 const ACCENT: u32 = 0xfa8070
+const TOOL_BG: u32 = 0x212124
+const TOOL_INK: u32 = 0xc6c4c7
+const REDLINE: u32 = 0xff907e
 
 fn rgb(hex: u32) -> ui.Color {
     ui.Color.srgb((hex >> 16).to_u8(), ((hex >> 8) & 255).to_u8(), (hex & 255).to_u8(), 1.0)

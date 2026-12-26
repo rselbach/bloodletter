@@ -1,0 +1,120 @@
+namespace reader
+
+priv fn tool_style() -> ui.Style {
+    ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x303033)), pressed_bg: .Some(rgb(0x424246))
+        radius: 6.0, color: .Some(rgb(TOOL_INK)), font: font(ui.FACE_MEDIUM, 13.0)
+    }
+}
+
+priv fn tool_button(mut v: ui.View<Msg>, label: str, width: f32, ink: u32, move msg: Msg) {
+    let face = if msg is .Sizing { font(16, 19.0) } else { font(ui.FACE_SEMIBOLD, 13.0) }
+    let style = v.style(ui.Style { font: face, text_align: .Some(.Center), color: .Some(rgb(ink)), ..tool_style() })
+    v.button_box(label, label, .Fixed(width), .Fixed(32.0), style, move msg)
+}
+
+priv fn divider(mut v: ui.View<Msg>, key: str, gap: f32) {
+    v.row(key, ui.Box { w: .Fixed(gap), h: .Fixed(18.0), justify: .Center }) { mut v =>
+        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(0x424245)) }) })
+    }
+}
+
+priv fn mode_button(mut v: ui.View<Msg>, mode: Mode, active: bool, width: f32) {
+    let label = match mode { .Edit => "Edit", .Split => "Split", .Read => "Read" }
+    let ink = rgb(if active { REDLINE } else { TOOL_INK })
+    let face = if active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+    let text = v.style(ui.Style { font: font(face, 13.0), color: .Some(ink) })
+    let style = v.style(tool_style())
+    v.col(label, ui.Box { w: .Fixed(width), h: .Fill, align: .Center, style }) { mut v =>
+        v.row("content", ui.Box {
+            h: .Fill, pad: ui.Insets { top: 2.0 }, gap: if width < 78.0 { 4.0 } else { 7.0 }
+            align: .Center, justify: .Center
+        }) { mut v =>
+            if width >= 66.0 {
+                v.canvas_static("icon", ui.Size { w: 18.0, h: 18.0 }) { mut c => mode_icon(mut c, mode, stroke(ink)) }
+            }
+            v.text("label", label, text)
+        }
+        if active {
+            let line = v.style(ui.Style { bg: .Some(ink), radius: 1.0 })
+            v.rect("line", ui.Box { w: .Fixed(width - 18.0), h: .Fixed(2.0), style: line })
+        } else { v.spacer("space", .Fill, .Fixed(2.0)) }
+    }
+    v.on_click(.Mode(mode))
+    v.describe_radio(active)
+    v.describe_click_label(label)
+}
+
+priv fn file_button(mut v: ui.View<Msg>, wide: bool, compact: bool) {
+    let style = v.style(tool_style())
+    let width = if wide { 80.0 } else if compact { 40.0 } else { 50.0 }
+    v.row("File", ui.Box {
+        w: .Fixed(width), h: .Fixed(32.0), gap: if compact { 3.0 } else { 7.0 }
+        align: .Center, justify: .Center, style
+    }) { mut v =>
+        if wide { v.canvas_static("pen", ui.Size { w: 22.0, h: 22.0 }) { mut c => pen_icon(mut c) } }
+        v.text("label", "File", v.style(ui.Style { font: font(ui.FACE_MEDIUM, 13.0), color: .Some(rgb(TOOL_INK)) }))
+        v.canvas_static("chevron", ui.Size { w: 10.0, h: 10.0 }) { mut c =>
+            let st = stroke(rgb(SECONDARY))
+            c.line(pt(2.0, 4.0), pt(5.0, 7.0), st)
+            c.line(pt(5.0, 7.0), pt(8.0, 4.0), st)
+        }
+    }
+    v.on_click(.Files)
+    v.describe_click_label("File")
+}
+
+priv fn outline_button(mut v: ui.View<Msg>, active: bool, wide: bool) {
+    let ink = rgb(if active { REDLINE } else { TOOL_INK })
+    let style = v.style(if active {
+        ui.Style { bg: .Some(rgb(ACTIVE_BG)), border: .Some(ink), border_w: 1.0, ..tool_style() }
+    } else { tool_style() })
+    v.row("Outline", ui.Box {
+        w: .Fixed(if wide { 86.0 } else { 34.0 }), h: .Fixed(32.0)
+        gap: 7.0, align: .Center, justify: .Center, style
+    }) { mut v =>
+        v.canvas_static("icon", ui.Size { w: 18.0, h: 18.0 }) { mut c => panel_icon(mut c, true, stroke(ink)) }
+        if wide { v.text("label", "Outline", v.style(ui.Style { font: font(ui.FACE_MEDIUM, 13.0), color: .Some(ink) })) }
+    }
+    v.on_click(.Outline)
+    v.describe(if active { ui.EXPANDED } else { 0u8 }, if wide { "" } else { "Outline" })
+    v.describe_click_label("Outline")
+}
+
+fn toolbar(a: Reader, mut v: ui.View<Msg>) {
+    let dirty = a.tab().editor.dirty()
+    // Reserve room for Unsaved so the mode buttons stay put on the first edit.
+    let wide = v.width() >= 640.0
+    let compact = v.width() <= 430.0
+    let margin = if wide { 12.0 } else if compact { 5.0 } else { 8.0 }
+    let pad = ui.Insets { left: margin, right: margin }
+    let style = v.style(ui.Style { bg: .Some(rgb(TOOL_BG)) })
+    if a.sizing {
+        v.row("size", ui.Box { h: .Fixed(BAR - 1.0), gap: 6.0, align: .Center, justify: .Center, style }) { mut v =>
+            tool_button(mut v, "−", 36.0, TOOL_INK, .Size(-10))
+            tool_button(mut v, "${a.tab().zoom}%", 56.0, TOOL_INK, .Size(0))
+            tool_button(mut v, "+", 36.0, TOOL_INK, .Size(10))
+            tool_button(mut v, "Done", 56.0, REDLINE, .Sizing)
+        }
+    } else {
+        v.row("tools", ui.Box { h: .Fixed(BAR - 1.0), pad, align: .Center, style }) { mut v =>
+            file_button(mut v, wide, compact)
+            divider(mut v, "file-divider", if wide { 28.0 } else { 13.0 })
+            let width = if wide { 78.0 } else if compact { 48.0 } else { 66.0 }
+            for mode in [Mode.Edit, .Split, .Read] {
+                mode_button(mut v, mode, a.tab().mode == mode, width)
+            }
+            v.spacer("gap", .Fill, .Fill)
+            outline_button(mut v, a.tab().outline, wide)
+            if v.width() >= 370.0 { tool_button(mut v, "Aa", 36.0, TOOL_INK, .Sizing) }
+            if a.tab().mode != .Read || dirty {
+                if !compact { divider(mut v, "save-divider", if wide { 22.0 } else { 12.0 }) }
+                if dirty && a.tabs.len() == 1 && v.width() > 565.0 {
+                    v.text("dirty", "Unsaved", v.style(ui.Style { font: font(ui.FACE_REGULAR, 12.0), color: .Some(rgb(SECONDARY)) }))
+                }
+                tool_button(mut v, "Save", if wide { 55.0 } else { 46.0 }, if dirty { REDLINE } else { 0xfffcfa }, .Save)
+            }
+        }
+    }
+    v.rect("hairline", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(rgb(0x323235)) }) })
+}

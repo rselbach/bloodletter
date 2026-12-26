@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood Letter — Toolbar studies</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0; color:var(--foreground,#29292e); font:14px/1.4 var(--font-sans,"Adwaita Sans",sans-serif)}
+main {max-width:840px; margin:auto}
+section {container-type:inline-size}
+section + section {margin-top:22px}
+h2 {display:flex; align-items:baseline; gap:10px; margin:0 0 9px; font-size:16px; font-weight:600; letter-spacing:-.3px}
+h2 span {font:12px var(--font-mono,monospace); color:var(--muted-foreground,#75757d); letter-spacing:.04em}
+.window {
+  --ui:"Adwaita Sans","SF Pro Text","Segoe UI",sans-serif;
+  --book:"Iowan Old Style","Palatino Linotype","Liberation Serif",serif;
+  --code:"JetBrainsMono Nerd Font","SFMono-Regular","Liberation Mono",monospace;
+  --zoom:1;
+  overflow:hidden; border-radius:var(--radius,10px); color:var(--ink);
+  background:var(--page); box-shadow:0 1px 2px #100e1821,0 4px 8px -5px #100e1826;
+  font:500 13px/1 var(--ui); position:relative; isolation:isolate;
+}
+.window::after {content:""; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 1px var(--edge); pointer-events:none}
+header,.modes,.tools,button,.scale,.files {display:flex; align-items:center}
+header {
+  height:50px; padding:0 16px; justify-content:space-between; position:relative;
+  box-shadow:inset 0 -1px var(--edge),inset 0 1px #fff1; user-select:none;
+}
+button {
+  --round:6px; justify-content:center; gap:7px; min-width:32px; height:32px; padding:0 8px;
+  border:0; border-radius:var(--round); background:none; color:inherit;
+  font:inherit; letter-spacing:-.1px; cursor:pointer;
+  transition:background-color .15s,color .15s,box-shadow .15s,transform .1s;
+}
+button:hover,button[aria-expanded=true] {background-color:var(--hover); color:var(--bright)}
+button:active {transform:translateY(1px)}
+button:focus-visible {outline:2px solid var(--accent); outline-offset:-2px}
+button:disabled {opacity:.5; cursor:default}
+svg {display:block; width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round}
+.file {gap:6px; padding-inline:6px; margin-left:-6px}
+.chevron {width:13px; height:13px; opacity:.75; stroke-width:2}
+.modes {position:absolute; left:50%; transform:translateX(-50%)}
+.modes button {width:78px}
+.tools {gap:5px}
+.tools button {padding:0; width:32px}
+.tools .type {font:19px/1 var(--book); letter-spacing:-.8px}
+.tools svg {width:19px; height:19px}
+.tools .outline[aria-pressed=true] {color:var(--accent); background:var(--hover); box-shadow:inset 0 0 0 1px currentColor}
+.tools::before {content:""; order:1; width:1px; height:16px; background:var(--rule); margin:0 7px}
+.tools .save {order:2; width:55px; height:28px; font-size:12.5px; font-weight:600}
+.save:hover {filter:brightness(1.12)}
+.tools.reading {justify-content:flex-end}
+.tools.reading::before,.save svg,.ribbon,.file .document,.outline span,.file .pen {display:none}
+.scale,.files {gap:5px; margin:auto}
+.scale output {min-width:46px; text-align:center; font-variant-numeric:tabular-nums}
+.return {color:var(--accent); font-weight:650}
+[hidden] {display:none!important}
+
+/* Graphite */
+.graphite {
+  --page:#202125; --ink:#d7d8dd; --bright:#fff; --edge:#10111496; --rule:#ffffff26;
+  --accent:#ff9987; --hover:#ffffff12; --quiet:#91939f; --byline:#cdb7df;
+}
+.graphite header {background:linear-gradient(#303136,#2a2b30)}
+.graphite .modes {
+  padding:3px; border-radius:10px; background:#1c1d21; color:#bcbec7;
+  box-shadow:inset 0 1px 2px #090a0d94,0 1px #ffffff15;
+}
+.graphite .modes button {height:28px; --round:7px}
+.graphite .modes [aria-pressed=true],.graphite .save {
+  background:linear-gradient(#505259,#42444b); color:#fff;
+  box-shadow:inset 0 1px #ffffff29,inset 0 0 0 1px #ffffff09,0 1px 3px #0006;
+}
+.graphite .modes [aria-pressed=true] svg {color:var(--accent)}
+.graphite .modes [aria-pressed=true] {font-weight:600}
+.graphite .save {background:linear-gradient(#404147,#37383e); color:#ebebee}
+
+/* Letterpress */
+.letterpress {
+  --page:#fffcf5; --ink:#50463e; --bright:#211b17; --edge:#66401d36; --rule:#58371035;
+  --accent:#912c37; --hover:#7836200c; --quiet:#887d71; --byline:#75604c;
+}
+.letterpress header {background:linear-gradient(#faf6ec,#f5efe2)}
+.letterpress .ribbon {
+  display:grid; place-items:center; align-self:flex-start; padding:0 0 5px; width:24px; height:38px;
+  color:#fff3d6; background:linear-gradient(105deg,#a03740,#73212d 90%);
+  clip-path:polygon(0 0,100% 0,100% 100%,50% 84%,0 100%);
+}
+.letterpress .ribbon svg {width:16px; height:18px}
+.letterpress .file {height:100%; gap:10px; margin-left:0; padding-left:0}
+.letterpress .chevron {margin-left:-6px}
+.letterpress .modes {gap:7px}
+.letterpress .modes button {width:62px; font:17px/1 var(--book); position:relative}
+.letterpress .modes button>svg {display:none}
+.letterpress .modes [aria-pressed=true] {color:var(--accent); font-weight:700; font-style:italic}
+.letterpress .modes [aria-pressed=true]::after {
+  content:""; position:absolute; width:38px; height:4px; bottom:0; background:currentColor;
+  clip-path:polygon(0 67%,16% 38%,42% 14%,74% 8%,94% 20%,100% 41%,73% 38%,43% 55%,10% 100%);
+}
+.letterpress .save {background:linear-gradient(#983742,#812532); color:#fff9ed; box-shadow:inset 0 1px #ffffff38,0 1px 2px #360b1b30}
+.letterpress .save:focus-visible {outline-color:#fff}
+
+/* Orbit */
+.orbit {
+  --page:#151621; --ink:#d5d7ee; --bright:#fff; --edge:#7d81c12b; --rule:#b9beff3d;
+  --accent:#c1b5ff; --hover:#b4baff1a; --quiet:#8f92ab; --byline:#92caba;
+}
+.orbit header {background:radial-gradient(ellipse 46% 150% at 50% 115%,#39325080,transparent),#1d1e2e}
+.orbit .file .document {display:block; color:var(--accent)}
+.orbit .modes {gap:6px; color:#b6b9d3}
+.orbit .modes button {--round:30px; width:38px; height:32px; padding:0}
+.orbit .modes svg {width:18px; height:18px}
+.orbit .modes [aria-pressed=false] span {display:none}
+.orbit .modes [aria-pressed=true] {
+  width:86px; font-weight:650; color:#221b37;
+  background:linear-gradient(120deg,#e0d7ff,#b4a3fc);
+  box-shadow:0 2px 5px #0f0a2959,inset 0 1px #fff8,0 0 18px #a68cff24;
+}
+.orbit .modes [aria-pressed=true]:focus-visible {outline-color:#35245c}
+.orbit .save {--round:20px; color:#dcd8ff; border:1px solid #c6baff55; margin-left:7px}
+.orbit .tools::before {display:none}
+
+/* Redline */
+.redline {
+  --page:#19191c; --ink:#c6c4c7; --bright:#fffcfa; --edge:#ffffff13; --rule:#ffffff26;
+  --accent:#ff907e; --hover:#fff1; --quiet:#959398; --byline:#d1c3b4;
+}
+.redline header {background:#212124; justify-content:flex-start}
+.redline .pen {display:block; width:22px; height:22px; color:var(--accent); margin-right:3px}
+.redline .modes {position:static; transform:none; margin-left:14px}
+.redline .modes::before {content:""; height:18px; width:1px; background:var(--rule); margin-right:14px}
+.redline .modes button {position:relative; height:34px}
+.redline .modes [aria-pressed=true] {color:var(--accent); font-weight:650}
+.redline .modes [aria-pressed=true]::after {
+  content:""; position:absolute; inset:auto 9px -8px; height:2px; background:currentColor; border-radius:2px 2px 0 0;
+  box-shadow:0 -2px 10px #ff80704d;
+}
+.redline .tools {margin-left:auto}
+.redline .tools .outline {width:84px}
+.redline .outline span {display:inline}
+.redline .save {color:var(--bright)}
+
+/* The same excerpt in all three studies. */
+.workspace {display:flex; height:94px; overflow:hidden}
+.source,.paper {flex:1; min-width:0; overflow:hidden; white-space:nowrap; padding:14px 0;
+  font:calc(13px * var(--zoom))/22px var(--code)}
+.source div {display:flex; align-items:baseline; color:var(--byline)}
+.source div::before {content:attr(data-line); flex:0 0 34px; text-align:right; margin-right:17px; color:var(--quiet); font-size:11px}
+.source .heading {color:var(--accent); font-weight:700}
+.heading::after {content:""; width:1.5px; height:1.16em; align-self:center; background:currentColor; margin-left:2px}
+.source em {font-style:italic}
+.paper {padding:16px 24px; background:#fffcf5; color:#342a24; font:italic calc(15px * var(--zoom))/1.4 var(--book); box-shadow:inset 1px 0 var(--edge)}
+.paper strong {display:block; margin-bottom:5px; font:700 calc(23px * var(--zoom))/1.25 var(--book); letter-spacing:-.6px}
+aside {flex:0 0 28%; padding:17px 12px; box-shadow:inset -1px 0 var(--rule); font-size:12px; line-height:21px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+aside span {display:block; padding-left:10px; color:var(--quiet); overflow:hidden; text-overflow:ellipsis}
+@container (max-width:580px) {
+  header {padding:0 10px; height:46px}
+  .modes {position:static; transform:none}
+  .modes button {width:66px; gap:4px}
+  .tools {gap:2px; min-width:134px}
+  .tools::before {margin:0 4px}
+  .letterpress .modes {gap:0}
+  .orbit .save {margin-left:4px}
+  .orbit .tools {min-width:127px}
+  .redline .file .pen,.redline .outline span {display:none}
+  .redline .tools .outline {width:32px}
+  .redline .modes {margin-left:6px}
+  .redline .modes::before {margin-right:6px}
+  .redline .modes [aria-pressed=true]::after {bottom:-6px}
+  .source {font-size:calc(12px * var(--zoom))}
+  .source div::before {flex-basis:24px; margin-right:12px}
+  .workspace:has(.paper:not([hidden])):has(.source:not([hidden])) {flex-wrap:wrap; height:auto}
+  .workspace:has(.paper:not([hidden])):has(.source:not([hidden])) .paper {flex-basis:100%; box-shadow:inset 0 1px var(--edge)}
+}
+@container (max-width:430px) {
+  header {padding:0 7px}
+  .tools::before,.tools .save span,.letterpress .file .chevron,.orbit .file .document {display:none}
+  .tools .save {width:30px; min-width:30px; margin:0}
+  .tools .save svg {display:block; width:16px}
+  .window .tools {gap:1px; min-width:96px}
+  .modes button,.letterpress .modes button {width:51px; padding:0}
+  .graphite .modes button svg,.redline .modes button svg {display:none}
+  .letterpress .file {gap:5px}
+  .letterpress .ribbon {width:19px; height:33px}
+  .orbit .modes {gap:0}
+  .orbit .modes button {width:34px}
+  .orbit .modes [aria-pressed=true] {width:71px}
+  .files {gap:0; font-size:12px}
+}
+@container (max-width:332px) {
+  .file {gap:2px; padding:0; margin:0}
+  .file .chevron,.letterpress .ribbon {display:none}
+  .modes button,.letterpress .modes button {width:45px}
+  .window .tools {min-width:88px}
+  .tools button,.redline .tools .outline {min-width:28px; width:28px}
+  .files button {padding:0 4px}
+}
+@container (max-width:278px) {
+  header {padding:0 4px}
+  .modes button span,.letterpress .modes button span {display:none}
+  .window .modes button>svg {display:block}
+  .window .modes button,.orbit .modes [aria-pressed=true] {width:30px; min-width:30px}
+  .redline .modes {margin-left:0}
+  .redline .modes::before {display:none}
+  .files button {padding:0 2px}
+  .letterpress .modes [aria-pressed=true]::after {width:22px}
+}
+@media(prefers-reduced-motion:reduce) {button {transition:none}}
+</style>
+</head>
+<body>
+<main></main>
+<script>
+const marks = {
+  chevron:'<path d="m6 9 6 6 6-6"/>',
+  document:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zm0 0v6h6M8 13h8m-8 4h5"/>',
+  nib:'<path fill="currentColor" stroke="none" d="M6 2h12v3H6zM6 6h12l3 6-8.25 10v-7.44a2 2 0 1 0-1.5 0V22L3 12z"/>',
+  pen:'<path d="m3 21 3-12 8-3 4 4-3 8zM3 21l6-6m4-10 6 6m-4-8 6 6"/><circle cx="10.5" cy="13.5" r="1.9"/>',
+  Edit:'<path d="M15.5 5.5 18 3a1.9 1.9 0 0 1 2.7 0l.3.3a1.9 1.9 0 0 1 0 2.7l-2.5 2.5M15.5 5.5l3 3L7.4 19.6l-4.1 1.1 1.1-4.1zM13 21h8"/>',
+  Split:'<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M12 4v16"/>',
+  Read:'<path d="M12 6C9 4 5.5 4 2 5v14c3.5-1 7-1 10 1 3-2 6.5-2 10-1V5c-3.5-1-7-1-10 1v14"/>',
+  sidebar:'<rect x="2.5" y="3.5" width="19" height="17" rx="3"/><path d="M9.5 4v16M5.5 8h1m-1 4h1"/>',
+  disk:'<path d="M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6"/>',
+  check:'<path d="m4 12 5 5L20 6"/>'
+}
+const icon = name => `<svg aria-hidden="true" class="${name}" viewBox="0 0 24 24">${marks[name]}</svg>`
+const modes = ['Edit','Split','Read']
+for (const [index, name] of ['Graphite','Letterpress','Orbit','Redline'].entries()) {
+  const section = document.createElement('section')
+  section.innerHTML = `
+    <h2><span>0${index+1}</span>${name}</h2>
+    <div class="window ${name.toLowerCase()}">
+      <header>
+        <button class="file" aria-expanded="false"><span class="ribbon">${icon('nib')}</span>${icon('document')}${icon('pen')}File${icon('chevron')}</button>
+        <div class="modes" role="group" aria-label="View mode">
+          ${modes.map(mode=>`<button aria-label="${mode}" title="${mode}" aria-pressed="${mode==='Edit'}">${icon(mode)}<span>${mode}</span></button>`).join('')}
+        </div>
+        <div class="tools">
+          <button class="outline" aria-label="Outline" title="Outline" aria-pressed="false">${icon('sidebar')}<span>Outline</span></button>
+          <button class="type" aria-label="Text size" title="Text size">Aa</button>
+          <button class="save" aria-label="Save" title="Save">${icon('disk')}<span>Save</span></button>
+        </div>
+        <div class="scale" hidden>
+          <button aria-label="Smaller">−</button><button title="Reset text size"><output>100%</output></button><button aria-label="Larger">+</button>
+          <button class="return">Done</button>
+        </div>
+        <div class="files" hidden>
+          <button disabled>New Tab</button><button disabled>Open…</button><button disabled>Save As…</button><button class="return">Done</button>
+        </div>
+      </header>
+      <div class="workspace">
+        <aside hidden>Greendale after hours<span>The west bleachers</span><span>Tomorrow’s shoot</span></aside>
+        <div class="source">
+          <div class="heading" data-line="1"># Greendale after hours</div>
+          <div data-line="2"></div>
+          <div data-line="3"><em>*By Troy Barnes · October 19*</em></div>
+        </div>
+        <div class="paper" hidden><strong>Greendale after hours</strong>By Troy Barnes · October 19</div>
+      </div>
+    </div>`
+  document.querySelector('main').append(section)
+  const get = selector => section.querySelector(selector)
+  const buttons = section.querySelectorAll('.modes button')
+  buttons.forEach((button,i) => button.onclick = () => {
+    buttons.forEach(b=>b.setAttribute('aria-pressed',b===button))
+    get('.paper').hidden = i===0
+    get('.source').hidden = i===2
+    get('.save').hidden = i===2
+    get('.tools').classList.toggle('reading',i===2)
+  })
+  get('.outline').onclick = () => {
+    const aside = get('aside')
+    aside.hidden = !aside.hidden
+    get('.outline').setAttribute('aria-pressed',!aside.hidden)
+  }
+  const save = get('.save')
+  let reset
+  save.onclick = () => {
+    clearTimeout(reset)
+    save.innerHTML = icon('check')+'<span>Saved</span>'
+    reset = setTimeout(()=>save.innerHTML=icon('disk')+'<span>Save</span>',1300)
+  }
+  let zoom = 100
+  const scale = get('.scale')
+  const [less,normal,more] = scale.querySelectorAll('button')
+  function resize(value) {
+    zoom = value
+    get('output').textContent = zoom+'%'
+    get('.window').style.setProperty('--zoom',zoom/100)
+    less.disabled = zoom<=80
+    more.disabled = zoom>=130
+  }
+  less.onclick = () => resize(zoom-10)
+  normal.onclick = () => resize(100)
+  more.onclick = () => resize(zoom+10)
+  for (const [trigger,panel] of [[get('.file'),get('.files')],[get('.type'),scale]]) {
+    function show(open) {
+      for (const row of section.querySelectorAll('.file,.modes,.tools')) row.hidden = open
+      panel.hidden = !open
+      trigger.setAttribute('aria-expanded',open)
+      if (open) panel.querySelector('button:enabled').focus()
+      else trigger.focus()
+    }
+    trigger.onclick = () => show(true)
+    panel.querySelector('.return').onclick = () => show(false)
+    panel.onkeydown = event => {if (event.key==='Escape') show(false)}
+  }
+}
+</script>
+</body>
+</html>
