@@ -72,6 +72,7 @@ int32_t bl_update_verify(const uint8_t *payload, size_t plen, const uint8_t *sig
 static GSubprocess *transfer;
 static GBytes *received;
 static int32_t result;
+static gint percent;
 
 typedef struct {
     size_t limit;
@@ -86,14 +87,28 @@ static gboolean valid_body(const Request *request, const uint8_t *bytes, size_t 
     return !strcmp(hash, request->hash);
 }
 
+static gssize read_body(GInputStream *pipe, const Request *request, uint8_t *bytes) {
+    size_t size = 0;
+    while (size <= request->limit) {
+        size_t count = MIN(65536, request->limit + 1 - size);
+        gssize n = g_input_stream_read(pipe, bytes + size, count, NULL, NULL);
+        if (n < 0) return -1;
+        if (!n) return (gssize)size;
+        size += n;
+        // Only archives have an exact signed length. Reserve completion for
+        // the curl exit status and checksum check.
+        if (request->hash[0]) g_atomic_int_set(&percent, (gint)MIN(99, size * 100 / request->limit));
+    }
+    return -1;
+}
+
 static void fetch(GTask *task, gpointer source, gpointer data, GCancellable *) {
     Request *request = data;
     GSubprocess *child = G_SUBPROCESS(source);
     GInputStream *pipe = g_subprocess_get_stdout_pipe(child);
     g_autofree uint8_t *bytes = g_malloc(request->limit + 1);
-    size_t size = 0;
-    if (!g_input_stream_read_all(pipe, bytes, request->limit + 1, &size, NULL, NULL)
-        || size > request->limit) {
+    gssize size = read_body(pipe, request, bytes);
+    if (size < 0) {
         g_subprocess_force_exit(child);
         g_task_return_pointer(task, NULL, NULL);
         return;
@@ -115,6 +130,7 @@ int32_t bl_update_fetch(const uint8_t *url, size_t len, uint64_t limit,
         (hashlen ? hashlen != 64 : limit > FEED_LIMIT)) return 0;
     g_clear_pointer(&received, g_bytes_unref);
     result = 0;
+    g_atomic_int_set(&percent, 0);
     g_autofree char *address = g_strndup((const char *)url, len);
     g_autofree char *max = g_strdup_printf("%" G_GUINT64_FORMAT, limit);
     transfer = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, NULL,
@@ -132,6 +148,7 @@ int32_t bl_update_fetch(const uint8_t *url, size_t len, uint64_t limit,
 }
 
 int32_t bl_update_poll(void) { return result; }
+int32_t bl_update_progress(void) { return g_atomic_int_get(&percent); }
 
 void bl_update_read(uint8_t *out, size_t len) {
     if (received && len == g_bytes_get_size(received))

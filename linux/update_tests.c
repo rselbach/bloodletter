@@ -18,9 +18,22 @@ static void check_signature(void) {
     g_assert_cmpint(verify(key, payload, n, sig, m, out, sizeof(out)), ==, 0);
 }
 
+static void check_progress(void) {
+    Request request = {.limit = 8, .hash = "test"};
+    uint8_t bytes[9];
+    g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_data("Troy", 4, NULL);
+    g_assert_cmpint(read_body(stream, &request, bytes), ==, 4);
+    g_assert_cmpint(bl_update_progress(), ==, 50);
+    g_assert_false(valid_body(&request, bytes, 4));
+    g_autoptr(GInputStream) full = g_memory_input_stream_new_from_data("Greendale", 9, NULL);
+    g_assert_cmpint(read_body(full, &request, bytes), ==, -1);
+    g_assert_cmpint(bl_update_progress(), ==, 99);
+}
+
 int main(int argc, char **argv) {
     g_assert_cmpint(argc, ==, 3);
     check_signature();
+    check_progress();
     char *data;
     size_t len;
     g_assert_true(g_file_get_contents(argv[1], &data, &len, NULL));

@@ -20,7 +20,7 @@ sed -i -e "s/\"development\"/\"${version}\"/" \
 
 # Avoid Blood's default AVX2 and ARMv8.2 requirements for distributed binaries.
 export BLOOD_CPU=generic
-make reader/pkg/ui/package.blood
+make reader-deps
 (
   cd reader
   blood check

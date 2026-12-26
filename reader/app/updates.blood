@@ -10,6 +10,7 @@ extern service UpdateHost {
     fn verify(payload: [u8], signature: [u8], mut out: [u8]) -> i32 = "bl_update_verify";
     fn fetch(url: [u8], limit: u64, hash: [u8]) -> i32 = "bl_update_fetch";
     fn poll() -> i32 = "bl_update_poll";
+    fn progress() -> i32 = "bl_update_progress";
     fn read(mut out: [u8]) = "bl_update_read";
     fn install(expected: [u8]) -> i32 = "bl_update_install";
     fn restart(paths: [u8]) = "bl_update_restart";
@@ -78,7 +79,7 @@ fn signed_release(n: u64) -> Option<Release> needs { UpdateHost } {
 }
 
 @derive(Copy, Eq)
-enum UpdateStatus { Idle, Checking, Current, Downloading, Ready, Manual, Failed, InstallFailed, RestartFailed }
+enum UpdateStatus { Idle, Checking, Current, Downloading(i32), Ready, Manual, Failed, InstallFailed, RestartFailed }
 
 struct Updater {
     status: UpdateStatus = .Idle
@@ -93,21 +94,24 @@ fn Updater.start(mut u: Updater, now: u64) {
 }
 
 fn Updater.check(mut u: Updater, now: u64) needs { UpdateHost } {
-    if u.status is .Checking | .Downloading | .Ready | .RestartFailed { return }
+    if u.status is .Checking | .Downloading(_) | .Ready | .RestartFailed { return }
     if u.next_check != 0 { u.next_check = now + 3_600_000_000_000 }
     u.version = ""
     u.status = if UpdateHost.fetch(FEED, FEED_LIMIT, "") == 1 { .Checking } else { .Failed }
 }
 
 fn Updater.poll(mut u: Updater, now: u64) needs { UpdateHost } {
-    if !(u.status is .Checking | .Downloading) {
+    if !(u.status is .Checking | .Downloading(_)) {
         if u.next_check != 0 && now >= u.next_check && u.status != .Ready { u.check(now) }
         return
     }
     let result = UpdateHost.poll()
-    if result == 0 { return }
+    if result == 0 {
+        if u.status is .Downloading(_) { u.status = .Downloading(UpdateHost.progress()) }
+        return
+    }
     if result < 0 { u.status = .Failed; return }
-    if u.status == .Downloading { u.status = .Ready; return }
+    if u.status is .Downloading(_) { u.status = .Ready; return }
     let .Some(r) = signed_release(result.to_u64()) else { u.status = .Failed; return }
     let buf = std.buf.filled<u8>(16, 0)
     let bytes = std.buf.slice_mut<u8>(mut buf, 0, 16)
@@ -118,7 +122,7 @@ fn Updater.poll(mut u: Updater, now: u64) needs { UpdateHost } {
     u.build = r.build
     if !stable(VERSION, BUILD) || UpdateHost.local() == 0 { u.status = .Manual; return }
     let item = r.linux[i]
-    u.status = if UpdateHost.fetch(item.url, item.size, item.sha256) == 1 { .Downloading } else { .Failed }
+    u.status = if UpdateHost.fetch(item.url, item.size, item.sha256) == 1 { .Downloading(0) } else { .Failed }
 }
 
 fn Workspace.updates(mut ws: Workspace) needs { UpdateHost } {

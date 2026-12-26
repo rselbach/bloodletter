@@ -12,18 +12,28 @@ fn action(mut v: ui.View<Msg>, label: str, width: f32, active: bool, move msg: M
 
 fn toolbar(a: Reader, mut v: ui.View<Msg>) {
     let dirty = a.tab().editor.dirty()
-    let compact = v.width() < 455.0
+    let compact = v.width() < 490.0
     let margin = if compact { 5.0 } else { INSET }
     let pad = ui.Insets { left: margin, right: margin }
     let background = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
+    if a.sizing {
+        v.row("size", ui.Box { h: .Fixed(BAR), gap: 6.0, align: .Center, justify: .Center, style: background }) { mut v =>
+            action(mut v, "−", 40.0, false, .Size(-10))
+            action(mut v, "${a.tab().zoom}%", 64.0, false, .Size(0))
+            action(mut v, "+", 40.0, false, .Size(10))
+            action(mut v, "Done", 60.0, true, .Sizing)
+        }
+        return
+    }
     v.row("tools", ui.Box { h: .Fixed(BAR), pad, gap: if compact { 3.0 } else { 6.0 }, align: .Center, style: background }) { mut v =>
         action(mut v, "File", if compact { 39.0 } else { 50.0 }, false, .Files)
         action(mut v, "Edit", if compact { 42.0 } else { 56.0 }, a.tab().mode == .Edit, .Mode(.Edit))
         action(mut v, "Split", if compact { 48.0 } else { 60.0 }, a.tab().mode == .Split, .Mode(.Split))
         action(mut v, "Read", if compact { 53.0 } else { 60.0 }, a.tab().mode == .Read, .Mode(.Read))
         action(mut v, "Outline", if compact { 69.0 } else { 78.0 }, a.tab().outline, .Outline)
+        if v.width() >= 370.0 { action(mut v, "Aa", if compact { 36.0 } else { 44.0 }, false, .Sizing) }
         v.spacer("gap", .Fill, .Fill)
-        if dirty && a.tabs.len() == 1 && v.width() > 525.0 {
+        if dirty && a.tabs.len() == 1 && v.width() > 565.0 {
             v.label_styled("Unsaved", v.style(ui.Style { color: .Some(rgb(ACCENT)) }))
         }
         if a.tab().mode != .Read || dirty { action(mut v, "Save", if compact { 48.0 } else { 60.0 }, dirty, .Save) }
@@ -49,16 +59,24 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Cancel)
     if prompt is .Files {
         file_keys(mut v)
-        v.col("files", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: background }) { mut v =>
-            action(mut v, "New Tab", 160.0, false, .New)
-            action(mut v, "New Window", 160.0, false, .Window(.New))
-            if a.tabs.len() > 1 { action(mut v, "Detach Tab", 160.0, false, .Window(.Detach)) }
-            if a.multiple { action(mut v, "Merge Windows", 160.0, false, .Window(.Merge)) }
-            action(mut v, "Open…", 160.0, false, .OpenFile)
-            action(mut v, "Save", 160.0, false, .Save)
-            action(mut v, "Save As…", 160.0, false, .SaveAs)
-            action(mut v, "Check for Updates…", 160.0, false, .Window(.Check))
-            action(mut v, "Cancel", 160.0, false, .Cancel)
+        let short = v.height() < 420.0
+        let menu = if short { v.open_scroll("files", ui.Box { h: .Fill, style: background }) }
+            else { v.open_col("files", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: background }) }
+        defer v.end(move menu)
+        if short {
+            v.col("items", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => file_items(a, mut v) }
+        } else { file_items(a, mut v) }
+        return
+    }
+    if prompt is .About {
+        v.col("about", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
+            v.text_box("version", release_label(VERSION, BUILD), .Fill, .Hug, ink)
+            v.text_box("description", "A Markdown reader and editor for Linux.", .Fill, .Hug, ink)
+            v.row("links", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
+                action(mut v, "GitHub", 82.0, false, .Open("https://github.com/rselbach/bloodletter"))
+                action(mut v, "Release Notes", 122.0, false, .Open(RELEASES))
+            }
+            action(mut v, "Done", 82.0, true, .Cancel)
         }
         return
     }
@@ -66,7 +84,7 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
         let detail = match a.update {
             .Idle | .Checking => "Checking for updates…"
             .Current => "You’re up to date."
-            .Downloading => "Downloading Blood Letter ${a.version}…"
+            .Downloading(n) => "Downloading Blood Letter ${a.version}… $n%"
             .Ready => "Blood Letter ${a.version} is ready. Restart now or install on quit."
             .Manual => "Blood Letter ${a.version} is available from GitHub Releases."
             .Failed => if a.version.is_empty() { "Couldn’t check for updates. Try again later." }
@@ -77,7 +95,7 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
         v.col("updates", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
             v.text_box("installed", release_label(VERSION, BUILD), .Fill, .Hug, ink)
             v.text_box("message", detail, .Fill, .Hug, ink)
-            if a.update is .Ready | .Manual | .Downloading | .InstallFailed {
+            if a.update is .Ready | .Manual | .Downloading(_) | .InstallFailed {
                 let url = "$RELEASES/tag/v${a.version}"
                 action(mut v, if a.update is .Manual | .InstallFailed { "View Release" } else { "Release Notes" }, 170.0, false, .Open(url))
             }
@@ -113,4 +131,18 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
         }
     }
     if prompt is .Close { v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save) }
+}
+
+priv fn file_items(a: Reader, mut v: ui.View<Msg>) {
+    action(mut v, "New Tab", 160.0, false, .New)
+    action(mut v, "New Window", 160.0, false, .Window(.New))
+    if a.tabs.len() > 1 { action(mut v, "Detach Tab", 160.0, false, .Window(.Detach)) }
+    if a.multiple { action(mut v, "Merge Windows", 160.0, false, .Window(.Merge)) }
+    action(mut v, "Open…", 160.0, false, .OpenFile)
+    action(mut v, "Save", 160.0, false, .Save)
+    action(mut v, "Save As…", 160.0, false, .SaveAs)
+    if v.width() < 370.0 { action(mut v, "Text Size", 160.0, false, .Sizing) }
+    action(mut v, "About Blood Letter", 160.0, false, .About)
+    action(mut v, "Check for Updates…", 160.0, false, .Window(.Check))
+    action(mut v, "Cancel", 160.0, false, .Cancel)
 }

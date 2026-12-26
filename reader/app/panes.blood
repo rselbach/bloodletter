@@ -48,6 +48,22 @@ fn Reader.refresh_content(mut a: Reader, mut win: ui.Window, folder: str) -> boo
 }
 
 fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    // The host queues commits. Drain them even if focus moved in this batch.
+    if ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT {
+        let input = win.event_input(ev, 0.0, 0.0)
+        if a.prompt is .None && a.source_focused() && input is .Some(value) {
+            let digits = a.tab().editor.gutter_digits()
+            a.tabs[a.index].editor.compose(move value)
+            if digits != a.tab().editor.gutter_digits() { a.resize_source(win, scene) }
+            a.tabs[a.index].follow = .Caret
+            scene.invalidate()
+        }
+        return
+    }
+    if (ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_DOWN) && !a.tab().editor.preedit.is_empty() {
+        a.tabs[a.index].editor.preedit = ""
+        scene.invalidate()
+    }
     if ev.kind == ui.engine.EV_QUIT {
         // Blood emits the same event for Ctrl+Q and the window manager's
         // close button on both Linux backends.
@@ -67,17 +83,23 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
         a.pointer_x = ev.a.to_f32() / 16.0
         a.pointer_y = ev.b.to_f32() / 16.0
     }
+    if ev.kind == ui.engine.EV_DOWN && a.sizing && a.pointer_y >= BAR + (if a.tabs.len() > 1 { TAB_HEIGHT } else { 0.0 }) {
+        a.sizing = false
+        scene.invalidate()
+    }
     a.tab_drag(scene, ev)
     let panes = layout(a.tab().mode, scene.vp().w, scene.vp().h, a.tab().outline, a.tabs.len())
     let source = panes.source.contains(a.pointer_x, a.pointer_y)
+    if ev.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(ev.mods) is .Left { a.clicks.press(a.pointer_x, a.pointer_y, ev.t_ns) }
     if ev.kind == ui.engine.EV_MOVE {
-        let _ = win.set_cursor(if source && a.prompt is .None { .Text } else { .Default })
+        let _ = win.set_cursor(if (source || panes.page.contains(a.pointer_x, a.pointer_y)) && a.prompt is .None { .Text } else { .Default })
     }
     let page = panes.page.contains(a.pointer_x, a.pointer_y)
     if a.prompt is .None && page && (ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_DOWN) {
         if a.tab().outline && !(a.tab().follow is .Page) { scene.invalidate() }
         a.tabs[a.index].follow = .Page
     }
+    if a.prompt is .None && a.tab().mode != .Edit && a.preview_input(win, mut scene, ev, panes.page) { return }
     if a.tab().mode != .Read && a.prompt is .None {
         if a.tab().mode == .Split && ev.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(ev.mods) is .Left {
             if source || page {
@@ -89,6 +111,11 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
             else { a.source_focused() || a.tab().editor.dragging }
         let digits = a.tab().editor.gutter_digits()
         if send && a.tabs[a.index].editor.input(win, a.grid, panes.source, ev) {
+            if ev.kind == ui.engine.EV_DOWN && a.clicks.count >= 2 && !ui.engine.mac_mods(ev.mods).shift {
+                let range = click_range(a.tab().editor.doc.text(), a.tab().editor.selection.caret, a.clicks.count)
+                a.tabs[a.index].editor.selection = range
+                a.tabs[a.index].editor.dragging = false
+            }
             if digits != a.tab().editor.gutter_digits() { a.resize_source(win, scene) }
             a.tabs[a.index].follow = if ev.kind == ui.engine.EV_SCROLL { .Top } else { .Caret }
             scene.invalidate()

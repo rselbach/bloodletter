@@ -1,0 +1,215 @@
+namespace reader
+
+// Offsets refer to rendered UTF-8. Neither soft wraps nor Markdown delimiters
+// belong to the clipboard. A reparse replaces the text and its selection together.
+struct Preview {
+    text: str = ""
+    selection: ui.doc.Selection = ui.doc.Selection {}
+    dragging: bool = false
+}
+
+fn Preview.start(p: Preview) -> u64 { std.num.min(p.selection.anchor, p.selection.caret) }
+fn Preview.end(p: Preview) -> u64 { std.num.max(p.selection.anchor, p.selection.caret) }
+
+fn Article.index_text(mut a: Article) {
+    let text = ""
+    for b in mut a.blocks {
+        if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+        if !b.marker.is_empty() {
+            text.push(if b.task is .Checked { "☑ " } else if b.task is .Unchecked { "☐ " } else { "${b.marker} " })
+        }
+        for i in 0..b.cells.len() {
+            if i > 0 { text.push("\t") }
+            let space = false
+            for r in mut b.cells[i].runs {
+                r.start = text.len()
+                if !(b.kind is .Code) && !r.style.code {
+                    let clean = ""
+                    let pos: u64 = 0
+                    for j in 0..r.text.len() {
+                        let white = r.text.byte(j) == 32 || r.text.byte(j) == 9
+                        if white && space {
+                            clean.push(r.text[pos..j])
+                            pos = j + 1
+                        }
+                        space = white
+                    }
+                    if pos > 0 { clean.push(r.text[pos..r.text.len()]); r.text = move clean }
+                } else { space = false }
+                text.push(r.text)
+            }
+        }
+    }
+    a.preview.text = move text
+}
+
+fn preview_em(t: Tab, width: f32) -> f32 {
+    std.num.clamp(width * 0.034, 17.0, 21.0) * t.zoom.to_f32() / 100.0
+}
+
+fn block_at(scene: ui.Scene<Msg>, count: u64, y: f32) -> Option<u64> {
+    if count == 0 { return .None }
+    let lo: u64 = 0
+    let hi = count - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let rect = scene.rect_of(page_id().index(mid))?
+        if rect.bottom() <= y { lo = mid + 1 } else { hi = mid }
+    }
+    .Some(lo)
+}
+
+fn measured(win: ui.Window, text: str, face: ui.Font) -> f32 needs { ui.WindowHost } {
+    win.host_text().line(face, std.bytes.of_str(text), 0, text.len().to_u32()).w
+}
+
+// Measure shaped prefixes, so the hit and highlight agree on kerning.
+// Narrow the interval at grapheme boundaries even on long lines of code.
+priv fn text_hit(win: ui.Window, text: str, face: ui.Font, x: f32, width: f32) -> u64 needs { ui.WindowHost } {
+    if x <= 0.0 { return 0 }
+    if x >= width { return text.len() }
+    let bytes = std.bytes.of_str(text)
+    let lo: u64 = 0
+    let hi = text.len()
+    let left: f32 = 0.0
+    let right = width
+    while lo < hi {
+        let mid = ui.doc.boundary(text, (lo + hi) / 2, .Before)
+        if mid == lo {
+            mid = ui.next_utf8_cluster(text, lo, hi)
+            if mid == hi { break }
+        }
+        let advance = win.host_text().line(face, bytes, 0, mid.to_u32()).w
+        if advance < x { lo = mid; left = advance }
+        else { hi = mid; right = advance }
+    }
+    if x < (left + right) * 0.5 { lo } else { hi }
+}
+
+fn Reader.preview_hit(a: Reader, scene: ui.Scene<Msg>, win: ui.Window, x: f32, y: f32)
+    -> Option<u64> needs { ui.WindowHost } {
+    let page = scene.rect_of(page_id())?
+    let i = block_at(scene, a.tab().article.blocks.len(), y)?
+    let b = a.tab().article.blocks[i]
+    let size = text_size(b, preview_em(a.tab(), page.w))
+    let row = if b.kind is .TableRow(_) | .Code { wide_id(i) } else { page_id().index(i) }
+    for j in 0..b.cells.len() {
+        let id = row.index(j)
+        let bounds = scene.rect_of(id)?
+        if x > bounds.right() && j + 1 < b.cells.len() { continue }
+        let cell = b.cells[j]
+        let lines = cell_lines(a, b, cell, bounds.w, size) { k, lo, hi, face =>
+            measured(win, cell.runs[k].text[lo..hi], face)
+        }
+        let last: Option<u64> = .None
+        for n in 0..lines.len() {
+            let line = lines[n]
+            if line.image is .Some(k) {
+                let r = cell.runs[k]
+                if scene.rect_of(id.child("image$k")) is .Some(rect) && y < rect.bottom() {
+                    return .Some(if x < rect.x + rect.w * 0.5 { r.start } else { r.start + r.text.len() })
+                }
+                continue
+            }
+            if line.parts.is_empty() { continue }
+            let tail = line.parts[line.parts.len() - 1]
+            last = .Some(cell.runs[tail.run].start + tail.end)
+            let rect = scene.rect_of(id.index(n))?
+            if y >= rect.bottom() { continue }
+            for k in 0..line.parts.len() {
+                let p = line.parts[k]
+                let span = scene.rect_of(id.index(n).index(k))?
+                if x > span.right() { continue }
+                let r = cell.runs[p.run]
+                let face = run_style(b, r, size).font
+                let pos = text_hit(win, r.text[p.start..p.end], face, x - span.x, span.w)
+                return .Some(r.start + p.start + pos)
+            }
+            return last
+        }
+        return last
+    }
+    .None
+}
+
+// Linux reports individual presses, including timestamps in monotonic ns.
+@derive(Copy)
+struct Clicks {
+    time: u64 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    count: u64 = 0
+}
+
+fn Clicks.press(mut c: Clicks, x: f32, y: f32, time: u64) {
+    let near = std.f32.abs(x - c.x) <= 4.0 && std.f32.abs(y - c.y) <= 4.0
+    c.count = if near && c.count < 3 && c.time > 0 && time >= c.time && time - c.time <= 400_000_000 { c.count + 1 } else { 1 }
+    c.x = x
+    c.y = y
+    c.time = time
+}
+
+fn Reader.preview_input(mut a: Reader, win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent, page: ui.Rect) -> bool needs { ui.WindowHost } {
+    let mods = ui.engine.mac_mods(ev.mods)
+    if ev.kind == ui.engine.EV_SCROLL && page.contains(a.pointer_x, a.pointer_y) && (mods.shift || ev.a != 0) {
+        if block_at(scene, a.tab().article.blocks.len(), a.pointer_y) is .Some(i) {
+            let outer = scene.rect_of(page_id().index(i).child("clip"))
+            if outer is .Some(clip) && scene.rect_of(wide_id(i)) is .Some(row) && row.w > clip.w {
+                let owner = a.tab().article.blocks[i].pan_owner
+                let delta = (if ev.a != 0 { ev.a } else { ev.b }).to_f32() / 16.0
+                let pan = a.tab().article.blocks[owner].pan - delta / (row.w - clip.w)
+                a.tabs[a.index].article.blocks[owner].pan = std.num.clamp(pan, 0.0, 1.0)
+                scene.invalidate()
+                return true
+            }
+        }
+    }
+    if ev.kind == ui.engine.EV_BLUR { a.tabs[a.index].article.preview.dragging = false }
+    if ev.kind == ui.engine.EV_KEY && !a.source_focused() {
+        let key = ui.engine.mac_key(ev.a)
+        if mods.cmd && key is .Char { ch } {
+            if ch == 'a' {
+                let end = a.tab().article.preview.text.len()
+                a.tabs[a.index].article.preview.selection = ui.doc.Selection { anchor: 0, caret: end }
+                scene.invalidate()
+                return true
+            }
+            if ch == 'c' {
+                let p = a.tab().article.preview
+                if p.end() > p.start() { let _ = win.clipboard_write(p.text[p.start()..p.end()]) }
+                return true
+            }
+        }
+        if key is .Escape && !a.sizing && a.tab().article.preview.start() != a.tab().article.preview.end() {
+            a.tabs[a.index].article.preview.selection = ui.doc.Selection {}
+            scene.invalidate()
+            return true
+        }
+    }
+    let down = ev.kind == ui.engine.EV_DOWN && ui.engine.button_from_mods(ev.mods) is .Left
+    if down {
+        a.tabs[a.index].article.preview.dragging = false
+        if !page.contains(a.pointer_x, a.pointer_y) { return false }
+        if block_at(scene, a.tab().article.blocks.len(), a.pointer_y) is .Some(i) &&
+            scene.rect_of(page_id().index(i).child("clip").child("track")) is .Some(track) &&
+            track.contains(a.pointer_x, a.pointer_y) { return false }
+    } else if !a.tab().article.preview.dragging || !(ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_UP) { return false }
+    let hit = a.preview_hit(scene, win, a.pointer_x, a.pointer_y)
+    if hit is .Some(pos) {
+        if down && a.clicks.count >= 2 && !mods.shift {
+            let range = click_range(a.tab().article.preview.text, pos, a.clicks.count)
+            a.tabs[a.index].article.preview.selection = range
+        } else {
+            if down && !mods.shift { a.tabs[a.index].article.preview.selection.anchor = pos }
+            a.tabs[a.index].article.preview.selection.caret = pos
+            a.tabs[a.index].article.preview.dragging = ev.kind != ui.engine.EV_UP
+        }
+    } else if down { a.tabs[a.index].article.preview.selection = ui.doc.Selection {} }
+    if ev.kind == ui.engine.EV_UP { a.tabs[a.index].article.preview.dragging = false }
+    if ev.kind == ui.engine.EV_MOVE {
+        if a.pointer_y < page.y { a.scroll -= 24.0 }
+        if a.pointer_y > page.bottom() { a.scroll += 24.0 }
+    }
+    scene.invalidate()
+    false
+}

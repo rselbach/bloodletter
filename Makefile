@@ -1,9 +1,9 @@
 ifeq ($(shell uname -s),Linux)
-.PHONY: app test
-app: reader/pkg/ui/package.blood
+.PHONY: app test reader-deps
+app: reader-deps
 	cd reader && blood build reader.main -o ../bloodletter
 
-test: reader/pkg/ui/package.blood
+test: reader-deps
 	BLOOD_TOOLCHAIN=0.0.22 blood pkg fetch
 	BLOOD_TOOLCHAIN=0.0.22 blood test
 	cd reader && blood test app/
@@ -30,6 +30,19 @@ install dist: app
 
 uninstall:
 	PREFIX="$(PREFIX)" DESTDIR="$(DESTDIR)" linux/install uninstall
+
+reader-deps: reader/pkg/ui/package.blood
+
+# Blood enables its Wayland IME adapter when these optional bindings exist.
+protocols := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
+input_xml := $(protocols)/unstable/text-input/text-input-unstable-v3.xml
+input := reader/pkg/ui/linux/third_party/text-input-unstable-v3
+ifneq ($(wildcard $(input_xml)),)
+reader-deps: $(input)-client-protocol.h $(input)-protocol.c
+$(input)-client-protocol.h $(input)-protocol.c &: $(input_xml) | reader/pkg/ui/package.blood
+	wayland-scanner private-code $< $(input)-protocol.c
+	wayland-scanner client-header $< $(input)-client-protocol.h
+endif
 
 reader/pkg/ui/package.blood:
 	scripts/reader-deps

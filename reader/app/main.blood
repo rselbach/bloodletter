@@ -3,8 +3,8 @@ namespace reader
 @derive(Copy, Eq, std.Json)
 enum Mode { Edit, Split, Read }
 
-enum Msg { Scroll(f32), Section(bool), Size(i32), Open(str), Mode(Mode), Outline, Jump(u64, u64),
-    Files, Updates, New, OpenFile, Select(u64), CloseTab(u64), SaveAs, Save, Replace, CloseWindow, Window(WindowAction), Cancel, Discard }
+enum Msg { Scroll(f32), Pan(u64, ui.DragEvent, f32), Section(bool), Size(i32), Open(str), Mode(Mode), Outline, Jump(u64, u64),
+    Files, About, Sizing, Updates, New, OpenFile, Select(u64), CloseTab(u64), SaveAs, Save, Replace, CloseWindow, Window(WindowAction), Cancel, Discard }
 
 struct Tab {
     editor: Editor
@@ -33,6 +33,9 @@ struct Reader {
     grid: Grid = Grid { left: INSET, cell: 10.0, height: 24.0, face: ui.Font.body() }
     jump: Option<u64> = .None
     dragged_tab: Option<u64> = .None
+    clicks: Clicks = Clicks {}
+    thumb_grab: f32 = 0.0
+    sizing: bool = false
     pointer_x: f32 = 0.0
     pointer_y: f32 = 0.0
     images_rev: u64 = std.u64.MAX
@@ -70,7 +73,8 @@ fn content(a: Reader, mut v: ui.View<Msg>) {
     v.key(.Char { ch: '2' }, ctrl, .Mode(.Split))
     v.key(.Char { ch: '3' }, ctrl, .Mode(.Read))
     v.key(.Char { ch: 'o' }, ui.Mods { cmd: true, shift: true }, .Outline)
-    if a.tab().outline { v.key(.Escape, ui.Mods {}, .Outline) }
+    if a.sizing { v.key(.Escape, ui.Mods {}, .Sizing) }
+    else if a.tab().outline { v.key(.Escape, ui.Mods {}, .Outline) }
     file_keys(mut v)
     v.key(.Char { ch: '=' }, ctrl, .Size(10))
     v.key(.Char { ch: '+' }, ui.Mods { cmd: true, shift: true }, .Size(10))
@@ -109,14 +113,17 @@ priv fn draw_panes(a: Reader, mut v: ui.View<Msg>) {
 
 fn draw_preview(a: Reader, bounds: ui.Rect, mut v: ui.View<Msg>) {
     let viewport = bounds.w
-    let em = std.num.clamp(viewport * 0.034, 17.0, 21.0) * a.tab().zoom.to_f32() / 100.0
+    let em = preview_em(a.tab(), viewport)
     let width = std.num.max(1.0, std.num.min(viewport * 0.84, em * 35.0))
     let margin = (viewport - width) / 2.0
     let pad = ui.Insets { top: INSET, bottom: em * 3.0, left: margin, right: margin }
     let paper = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
     v.scroll("page", ui.Box { h: .Fill, pad, style: paper }) { mut v =>
+        let widths: Vec<f32> = []
         for i in 0..a.tab().article.blocks.len() {
-            draw_block(mut v, a, a.tab().article.blocks[i], i, width, em)
+            let b = a.tab().article.blocks[i]
+            if b.kind is .TableRow(true) | .Code { widths = column_widths(mut v, a, i, em) }
+            draw_block(mut v, a, b, i, width, em, widths)
         }
     }
     if a.source_focused() { return }
@@ -136,16 +143,32 @@ fn draw_preview(a: Reader, bounds: ui.Rect, mut v: ui.View<Msg>) {
 }
 
 fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if a.prompt is .Updates {
+    if a.prompt is .About {
+        if !(msg is .Open(_) | .Cancel) { return move cmds }
+    } else if a.prompt is .Updates {
         if !(msg is .Window(.Restart) | .Window(.Check) | .Open(_) | .Cancel) { return move cmds }
     } else if a.prompt is .Windows {
         if !(msg is .Window(.Quit) | .CloseWindow | .Cancel) { return move cmds }
     } else if !(a.prompt is .None | .Files) && !(msg is .Save | .Replace | .Discard | .Cancel) { return move cmds }
     match move msg {
+        .Pan(i, ev, thumb) => if i < a.tab().article.blocks.len() {
+            let travel = std.num.max(1.0, ev.rect.w - thumb)
+            let x = ev.x - ev.rect.x
+            if ev.kind is .Start {
+                let grab = x - a.tab().article.blocks[i].pan * travel
+                a.thumb_grab = if grab >= 0.0 && grab <= thumb { grab } else { thumb * 0.5 }
+            }
+            a.tabs[a.index].article.blocks[i].pan = std.num.clamp((x - a.thumb_grab) / travel, 0.0, 1.0)
+        }
         .Scroll(dy) => { a.tabs[a.index].follow = .Page; a.scroll += dy }
         .Section(next) => { a.tabs[a.index].follow = .Page; a.section = .Some(next) }
         .Size(step) => a.tabs[a.index].zoom = if step == 0 { 100 } else { std.num.clamp(a.tab().zoom + step, 80, 160) }
-        .Open(url) => a.url = move url
+        .Open(url) => {
+            // Releasing a text selection inside the same link can also
+            // activate the link's button. Dialog links are independent.
+            let p = a.tab().article.preview
+            if !(a.prompt is .None) || p.start() == p.end() { a.url = move url }
+        }
         .Outline => {
             a.tabs[a.index].outline = !a.tab().outline
             a.tabs[a.index].active = .None
@@ -164,8 +187,11 @@ fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.tabs[a.index].mode = mode
             a.tabs[a.index].preview_focus = false
             a.tabs[a.index].editor.dragging = false
+            a.tabs[a.index].article.preview.dragging = false
         }
         .Files => a.prompt = .Files
+        .About => a.prompt = .About
+        .Sizing => { a.sizing = !a.sizing; a.prompt = .None }
         .Updates => a.prompt = .Updates
         .New => { a.cancel(); a.next = .New }
         .OpenFile => a.prompt = .Choose(.Open)

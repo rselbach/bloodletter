@@ -11,6 +11,7 @@ struct Emphasis {
 }
 
 struct Run {
+    start: u64 = 0
     text: str
     style: Emphasis = Emphasis {}
     link: str = ""
@@ -26,6 +27,8 @@ struct Cell {
 enum Kind { Paragraph, Heading(u64), Code, Rule, TableRow(bool) }
 
 struct Block {
+    pan_owner: u64 = 0
+    pan: f32 = 0.0
     kind: Kind = .Paragraph
     depth: u64 = 0
     quote: bool = false
@@ -49,6 +52,7 @@ priv fn heading_label(cell: Cell) -> str {
 }
 
 struct Article {
+    preview: Preview = Preview {}
     words: u64 = 0
     ink: Vec<Ink> = []
     blocks: Vec<Block> = []
@@ -150,7 +154,8 @@ priv fn table_cell(mut parser: md.Inlines, text: [u8]) -> Cell {
 
 fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [md.TableColumn],
     body: u64, depth: u64, quote: bool) {
-    let header = Block { kind: .TableRow(true), depth, quote }
+    let pan_owner = a.blocks.len()
+    let header = Block { kind: .TableRow(true), depth, quote, pan_owner }
     for col in columns {
         let cell = table_cell(mut parser, col.cell.slice(text))
         cell.align = col.align
@@ -164,7 +169,7 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
         let row = text[pos..end]
         spans.clear()
         md.split_table_row(row, mut spans)
-        let block = Block { kind: .TableRow(false), depth, quote }
+        let block = Block { kind: .TableRow(false), depth, quote, pan_owner }
         for i in 0..columns.len {
             let cell = if i < spans.len() { table_cell(mut parser, spans[i].slice(row)) } else { Cell {} }
             cell.align = columns[i].align
@@ -213,6 +218,7 @@ fn parse(source: str) -> Article {
                 .Raw { text } => b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)) }] })
                 .Code { text, .. } => {
                     b.kind = .Code
+                    b.pan_owner = a.blocks.len()
                     let code = utf8(text.slice(batch.text))
                     a.count(code)
                     b.cells.push(Cell { runs: [Run { text: code.replace("\t", "    ") }] })
@@ -232,5 +238,6 @@ fn parse(source: str) -> Article {
             a.blocks.push(move b)
         }
     }
+    a.index_text()
     a
 }

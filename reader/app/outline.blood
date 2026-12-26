@@ -68,14 +68,7 @@ fn page_anchor(scene: ui.Scene<Msg>, count: u64) -> Option<PageAnchor> {
     let page = page_id()
     if scene.scroll_of(page) == 0.0 { return .None }
     let bounds = scene.rect_of(page)?
-    let lo: u64 = 0
-    let hi = count
-    while lo < hi {
-        let mid = (lo + hi) / 2
-        let rect = scene.rect_of(page.index(mid))?
-        if rect.bottom() <= bounds.y + INSET { lo = mid + 1 } else { hi = mid }
-    }
-    let block = page.index(lo)
+    let block = page.index(block_at(scene, count, bounds.y + INSET)?)
     let rect = scene.rect_of(block)?
     .Some(PageAnchor { block, y: rect.y - bounds.y })
 }

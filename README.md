@@ -36,7 +36,8 @@ automatically ten seconds after launch and hourly while open.
 
 For a writable, user-owned installation under `~/.local`, Blood Letter verifies
 the signed feed, downloads the archive for your architecture, and checks its
-size and SHA-256. Click **Update ready** in the status bar to read the release
+size and SHA-256. The status bar shows the download percentage.
+Click **Update ready** in the status bar to read the release
 notes or restart. **Keep Working** leaves the update ready for the next
 normal quit. Cancelling a save prompt cancels the restart.
 
@@ -52,7 +53,7 @@ Use Blood 0.0.23, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
 install the development packages for Blood's Wayland and X11 backends.
 
 ```sh
-sudo apt install make curl clang lld libwayland-dev libxkbcommon-dev libxcb1-dev \
+sudo apt install make curl clang lld libwayland-dev wayland-protocols libxkbcommon-dev libxcb1-dev \
   libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
   fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev libssl-dev xdg-desktop-portal
 ```
@@ -80,7 +81,9 @@ make
 The first build downloads and verifies the pinned Blood sources for the
 [reader workspace](reader/workspace.blood). Blood 0.0.23 rejects inline assembly
 in external packages. Its Linux UI uses assembly to declare optional libraries,
-so the build uses the unmodified UI as a local workspace member in `reader/pkg`.
+so the build uses the UI as a local workspace member in `reader/pkg`.
+With `wayland-protocols` installed, the build generates Blood’s optional
+text-input-v3 bindings for Wayland input methods.
 
 ### Install and distribute
 
@@ -131,8 +134,12 @@ contents as a release archive.
 - Edit and Split highlight Markdown as you type. Headings, list markers, tasks,
   quotes, links, images, emphasis and code stay visible in the source.
   Fenced code uses a single color regardless of language.
-- In the editor, drag or use Shift+arrow keys to select text. Ctrl+A selects all.
-  Ctrl+X, Ctrl+C and Ctrl+V cut, copy and paste. Ctrl+Z undoes an edit and
+- In either pane, drag to select, double-click a word or triple-click a line.
+  Shift+click extends the selection. Ctrl+A selects all and Ctrl+C copies
+  from the focused pane. The preview copies rendered text, including link
+  labels and tab-separated table cells.
+- In the editor, use Shift+arrow keys to extend a selection and Ctrl+← or Ctrl+→
+  to move by word. Ctrl+X cuts and Ctrl+V pastes. Ctrl+Z undoes an edit and
   Ctrl+Shift+Z redoes it. Long lines wrap without adding line breaks to the file.
 - The first save prompts for a filename. Saves are atomic.
   If the file changed or disappeared on disk,
@@ -140,7 +147,11 @@ contents as a release archive.
   Save, Discard or Cancel.
 - In the preview, scroll with the mouse, arrow keys, Page Up, Page Down, Space or Shift+Space.
   Home and End jump to the top and bottom. Ctrl+↑ and Ctrl+↓ move between headings.
-- Use Ctrl+= and Ctrl+− to adjust text size, Ctrl+0 to reset and Ctrl+Q to quit.
+  Drag the horizontal scrollbar or use Shift+scroll over wide tables and code blocks.
+- Use **Aa** to change text size and click the percentage to reset it.
+  In narrow windows use **File → Text Size**. Ctrl+=, Ctrl+− and Ctrl+0
+  also enlarge, shrink and reset text.
+- **File → About Blood Letter** shows the version and links to GitHub and release notes.
 - Click HTTP, HTTPS or mail links to open them with `xdg-open`. Raw HTML stays
   inert. Images load only from the document folder and its subdirectories.
   Remote URLs, parent paths and symlinks fall back to the image description.

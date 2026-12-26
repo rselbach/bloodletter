@@ -108,8 +108,38 @@ fn draw_source(e: Editor, g: Grid, bounds: ui.Rect, focused: bool, ink: [Ink], m
                     }
                 }
                 draw_line(e.doc.text(), row, ink, g, mut v)
+                if focused && !e.preedit.is_empty() && i == e.mark_row() {
+                    let x = g.left + v.measure_text(expanded(e.doc.text(), row.start, e.start()), g.face)
+                    let w = std.num.min(bounds.w, v.measure_text(e.preedit, g.face) + 2.0)
+                    let left = std.num.min(bounds.w - w, x)
+                    let style = v.style(ui.Style { font: g.face, color: .Some(rgb(FOREGROUND)), bg: .Some(rgb(SELECTION_BG)) })
+                    v.row("preedit", ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
+                        v.text_box("text", e.preedit, .Fixed(w), .Fill, style)
+                    }
+                    let cx = left + v.measure_text(e.preedit[0..e.preedit_at], g.face)
+                    v.row("composition", ui.Box { h: .Fill, pad: ui.Insets { left: std.num.min(cx, bounds.w - 2.0) } }) { mut v =>
+                        v.rect("cursor", ui.Box { h: .Fill, w: .Fixed(2.0), style: caret })
+                    }
+                }
             }
         }
+    }
+}
+
+// Composition is transient. Only a committed string replaces the selection
+// and enters undo history, even if the input method revised it many times.
+fn Editor.compose(mut e: Editor, move input: ui.Input) {
+    match move input {
+        .Preedit { text, cursor_start, .. } => {
+            e.preedit_at = ui.doc.boundary(text, cursor_start.to_u64(), .Before)
+            e.preedit = move text
+            e.reveal()
+        }
+        .Commit { text, .. } => {
+            e.preedit = ""
+            if !text.is_empty() { e.insert(text) }
+        }
+        _ => {}
     }
 }
 
@@ -117,10 +147,6 @@ fn Editor.input(mut e: Editor, win: ui.Window, g: Grid, bounds: ui.Rect, ev: ui.
     let mods = ui.engine.mac_mods(ev.mods)
     if ev.kind == ui.engine.EV_TEXT {
         e.insert(std.text.from_scalar(ev.b.to_u32()))
-        return true
-    }
-    if ev.kind == ui.engine.EV_COMMIT {
-        if win.event_input(ev, 0.0, 0.0) is .Some(.Commit { text, .. }) { e.insert(text) }
         return true
     }
     if ev.kind == ui.engine.EV_KEY {

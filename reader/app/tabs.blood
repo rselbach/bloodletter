@@ -51,6 +51,10 @@ fn Reader.activate(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Scen
     needs { ui.WindowHost } {
     a.index = i
     a.dragged_tab = .None
+    a.clicks = Clicks {}
+    a.sizing = false
+    a.tabs[i].editor.preedit = ""
+    a.tabs[i].article.preview.dragging = false
     a.clear_images(mut win)
     a.jump = .None
     a.section = .None

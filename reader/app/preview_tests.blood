@@ -1,0 +1,147 @@
+namespace reader
+
+priv fn pointer(kind: u32, x: f32, y: f32, time: u64 = 0) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: time }
+}
+
+test "preview selection copies rendered labels, hard breaks, lists and tab-separated rows" {
+    let a = parse("# **Troy**\n\n[Abed](https://greendale.edu)  \nFilm\n\n- [x] Study\n\nName | Class\n--- | ---\nAnnie | Spanish")
+    assert a.preview.text == "Troy\nAbed\nFilm\n☑ Study\nName\tClass\nAnnie\tSpanish"
+    let span = click_range("Troy 🎥é Abed", 5, 2)
+    assert span.anchor == 5 && span.caret == 12
+    assert click_range(a.preview.text, 9, 3).anchor == 5
+}
+
+test "dragging across styled preview text selects in either direction and leaves source alone" {
+    provide { ui.WindowHost, std.sys.Host, std.os.Libc } {
+        let a = Reader { tabs: [Tab.document("Film.md", "**Troy** and [Abed](https://greendale.edu)\n\nGreendale")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 960.0, 480.0)
+        let win = ui.Window.headless(.Light)
+        a.tabs[0].mode = .Split
+        a.resize_source(win, w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let first = page_id().index(0).index(0).index(0)
+        let one = w.rect_of(first.index(0)) ?? { assert false; return }
+        let two = w.rect_of(first.index(2)) ?? { assert false; return }
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_DOWN, two.right(), two.y + 3.0))
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_MOVE, one.x, one.y + 3.0))
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_UP, one.x, one.y + 3.0))
+        assert !a.source_focused() && a.url.is_empty()
+        assert a.tab().article.preview.start() == 0 && a.tab().article.preview.end() == 13
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.rect_of(first.index(1).child("selection").child("mark")).is_some()
+        route(mut a, mut win, mut w, ui.engine.HostEvent { kind: ui.engine.EV_KEY, mods: 1, a: 'a', b: 0, t_ns: 0 })
+        assert a.tab().article.preview.end() == a.tab().article.preview.text.len()
+        assert a.tab().editor.end() == 0
+        a.tabs[0].editor.insert("Annie ")
+        assert a.refresh_content(mut win, ".") && a.tab().article.preview.end() == 0
+    }
+}
+
+test "long code lines stay intact and horizontal table scrolling moves every row together" {
+    provide { ui.WindowHost } {
+        let text = "~~~\nGreendaleGreendaleGreendaleGreendaleGreendaleGreendaleGreendale\n~~~\n\nName | Class\n--- | ---\nTroy | GreendaleGreendaleGreendaleGreendaleGreendale"
+        let a = Reader { tabs: [Tab.document("Film.md", text)], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 340.0, 460.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let code = wide_id(0).index(0)
+        assert w.rect_of(code.index(0)).is_some() && w.rect_of(code.index(1)).is_none()
+        let id = page_id().index(2).child("clip")
+        assert w.rect_of(id.child("track")).is_some()
+        let header = w.rect_of(wide_id(1)) ?? { assert false; return }
+        let row = w.rect_of(wide_id(2)) ?? { assert false; return }
+        assert row.x == header.x && row.w == header.w
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_MOVE, row.x + 10.0, row.y + 5.0))
+        route(mut a, mut win, mut w, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 2, a: 0, b: -384, t_ns: 0 })
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let shifted = w.rect_of(wide_id(1)) ?? { assert false; return }
+        assert shifted.x < header.x && w.scroll_of(page_id()) == 0.0
+        assert w.rect_of(wide_id(2)) is .Some(other) && other.x == shifted.x
+        let track = w.rect_of(id.child("track")) ?? { assert false; return }
+        let thumb = w.rect_of(id.child("track").child("thumb")) ?? { assert false; return }
+        let before = a.tab().article.blocks[1].pan
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_DOWN, thumb.x + 3.0, thumb.y + 2.0))
+        assert std.f32.abs(before - a.tab().article.blocks[1].pan) < 0.001
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_MOVE, track.right(), thumb.y))
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_UP, track.right(), thumb.y))
+        assert a.tab().article.blocks[1].pan == 1.0 && a.tab().article.preview.end() == 0
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let end = w.rect_of(wide_id(1)) ?? { assert false; return }
+        assert std.f32.abs(end.right() - track.right()) < 0.1
+    }
+}
+
+test "the text size control changes and resets zoom, About exposes version and links" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "Abed")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 960.0, 480.0)
+        let win = ui.Window.headless(.Light)
+        let tools = ui.key("window").child("tools")
+        let size = ui.key("window").child("size")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(tools.child("Aa")), draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(size.child("+")), draw, on)
+        assert a.tab().zoom == 110
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(size.child("110%")), draw, on)
+        assert a.tab().zoom == 100
+        w.input_with(mut a, .Key { key: .Escape }, draw, on)
+        assert !a.sizing
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(tools.child("File")), draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(ui.key("files").child("About Blood Letter")), draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert a.prompt is .About && w.rect_of(ui.key("about").child("version")).is_some()
+        w.input_with(mut a, .Activate(ui.key("about").child("links").child("Release Notes")), draw, on)
+        assert a.url == RELEASES
+        w.input_with(mut a, .Key { key: .Escape }, draw, on)
+        assert a.prompt is .None
+        w.input_with(mut a, .Resize { width: 320.0, height: 260.0 }, draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(tools.child("File")), draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        w.input_with(mut a, .Activate(ui.key("files").child("items").child("Text Size")), draw, on)
+        assert a.sizing && a.prompt is .None
+    }
+}
+
+test "double and triple clicks in source select a word and a logical line" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "Troy and Abed\nGreendale")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 540.0, 300.0)
+        let win = ui.Window.headless(.Light)
+        a.tabs[0].mode = .Edit
+        a.resize_source(win, w)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let x = a.grid.left + a.grid.cell * 2.0
+        let y = BAR + INSET + 2.0
+        for i in 1..4 {
+            route(mut a, mut win, mut w, pointer(ui.engine.EV_DOWN, x, y, i * 100_000_000))
+            route(mut a, mut win, mut w, pointer(ui.engine.EV_UP, x, y, i * 100_000_000 + 1))
+            if i == 2 { assert a.tab().editor.start() == 0 && a.tab().editor.end() == 4 }
+        }
+        assert a.tab().editor.start() == 0 && a.tab().editor.end() == 13
+    }
+}
+
+test "selecting inside one link suppresses navigation but a plain click opens it" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "[Greendale](https://greendale.edu)")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 540.0, 320.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let id = page_id().index(0).index(0).index(0).index(0)
+        let r = w.rect_of(id) ?? { assert false; return }
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_DOWN, r.x + 1.0, r.y + 5.0))
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_MOVE, r.right() - 1.0, r.y + 5.0))
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_UP, r.right() - 1.0, r.y + 5.0))
+        assert a.tab().article.preview.end() > 0 && a.url.is_empty()
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_DOWN, r.x + 5.0, r.y + 5.0))
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_UP, r.x + 5.0, r.y + 5.0))
+        assert a.url == "https://greendale.edu"
+    }
+}

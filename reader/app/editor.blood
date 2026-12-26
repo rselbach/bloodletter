@@ -18,6 +18,8 @@ struct Editor {
     goal: Option<u64> = .None
     trailing: bool = false
     dragging: bool = false
+    preedit: str = ""
+    preedit_at: u64 = 0
     crlf: bool = false
 }
 
@@ -84,6 +86,10 @@ fn Editor.current(e: Editor) -> u64 {
     row
 }
 
+fn Editor.mark_row(e: Editor) -> u64 {
+    if e.start() == e.end() { e.current() } else { e.row_at(e.start()) }
+}
+
 fn Editor.last_top(e: Editor) -> u64 { std.num.max(e.rows.len(), e.visible) - e.visible }
 
 fn Editor.reveal(mut e: Editor) {
@@ -121,6 +127,7 @@ fn Editor.hit(mut e: Editor, index: u64, column: u64, extend: bool) {
 }
 
 fn Editor.apply(mut e: Editor, move edit: ui.doc.Edit) {
+    e.preedit = ""
     let rev = e.doc.rev()
     let .Some(delta) = e.doc.apply(rev, edit) else { return }
     let at = ui.doc.boundary(e.doc.text(), delta.at + delta.inserted_len, .After)
@@ -142,15 +149,46 @@ fn Editor.insert(mut e: Editor, text: str) {
     e.apply(.Replace { selection: sel, text: move clean })
 }
 
+@derive(Copy, Eq)
+enum TextGroup { Break, Word, Space, Punctuation }
+
+priv fn text_group(text: str, at: u64, line: bool) -> TextGroup {
+    let b = text.byte(at)
+    if b == 10 || b == 13 { return .Break }
+    if line { return .Word }
+    if std.text.is_whitespace(std.text.decode_char(text, at).c) { return .Space }
+    if b >= 128 || b == 95 || std.text.is_ascii_digit(b) || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' { return .Word }
+    .Punctuation
+}
+
+fn click_range(text: str, at: u64, count: u64) -> ui.doc.Selection {
+    if text.is_empty() { return ui.doc.Selection {} }
+    let line = count == 3
+    let start = at
+    if at > 0 && (at == text.len() || text_group(text, at, line) != .Word) {
+        let prev = ui.prev_utf8_cluster(text, 0, at)
+        if at == text.len() || text_group(text, prev, line) == .Word { start = prev }
+    }
+    let kind = text_group(text, start, line)
+    let end = start
+    while start > 0 {
+        let prev = ui.prev_utf8_cluster(text, 0, start)
+        if text_group(text, prev, line) != kind { break }
+        start = prev
+    }
+    while end < text.len() && text_group(text, end, line) == kind { end = ui.next_utf8_cluster(text, end, text.len()) }
+    ui.doc.Selection { anchor: start, caret: end }
+}
+
 priv fn side(text: str, at: u64, right: bool, word: bool) -> u64 {
     let pos = at
-    let seen = false
+    let seen: Option<TextGroup> = .None
     while (right && pos < text.len()) || (!right && pos > 0) {
         let next = if right { ui.next_utf8_cluster(text, pos, text.len()) } else { ui.prev_utf8_cluster(text, 0, pos) }
         if !word { return next }
-        let space = std.text.is_whitespace(std.text.decode_char(text, std.num.min(pos, next)).c)
-        if seen && space { break }
-        if !space { seen = true }
+        let kind = text_group(text, std.num.min(pos, next), false)
+        if seen is .Some(group) && group != kind { break }
+        if !(kind is .Space | .Break) { seen = .Some(kind) }
         pos = next
     }
     pos

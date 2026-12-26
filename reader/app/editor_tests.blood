@@ -131,3 +131,41 @@ test "logical lines survive wrapping, blank lines and mixed line endings" {
     assert e.rows.len() == 4 && e.rows[e.current()].line == 1
     assert e.rows[3].line == 4 && e.rows[3].start == e.doc.len()
 }
+
+test "word movement and deletion stop at Markdown delimiters" {
+    let e = Editor.new("**Troy** and Abed")
+    e.reflow()
+    let ctrl = ui.Mods { cmd: true }
+    assert e.key(.Right, ctrl) && e.end() == 2
+    assert e.key(.Right, ctrl) && e.end() == 6
+    assert e.key(.Backspace, ctrl) && e.doc.text() == "**** and Abed"
+    assert e.key(.Delete, ctrl) && e.doc.text() == "** and Abed"
+    assert e.key(.Right, ui.Mods { cmd: true, shift: true }) && e.start() == 2 && e.end() == 6
+}
+
+test "composition stays outside the document until committed and undoes as one edit" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "Troy")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 540.0, 320.0)
+        let win = ui.Window.headless(.Light)
+        a.tabs[0].mode = .Edit
+        a.resize_source(win, w)
+        let ctrl = ui.Mods { cmd: true }
+        assert a.tabs[0].editor.key(.Char { ch: 'a' }, ctrl)
+        a.tabs[0].editor.compose(.Preedit { text: "アベ", cursor_start: 6, cursor_end: 6 })
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let row = body_id().child("panes").child("source").index(0)
+        assert w.rect_of(row.child("preedit").child("text")).is_some()
+        assert a.ime_cursor(w).active == 1
+        assert !a.tab().editor.dirty() && a.tab().editor.doc.text() == "Troy"
+        a.tabs[0].editor.compose(.Preedit { text: "", cursor_start: 0, cursor_end: 0 })
+        assert a.tab().editor.preedit.is_empty() && !a.tab().editor.dirty()
+        a.tabs[0].editor.compose(.Preedit { text: "アベ", cursor_start: 4, cursor_end: 4 })
+        assert a.tab().editor.preedit_at == 3
+        a.tabs[0].editor.compose(.Commit { text: "アベド", composed: true })
+        assert a.tab().editor.preedit.is_empty() && a.tab().editor.doc.text() == "アベド"
+        assert a.tabs[0].editor.key(.Char { ch: 'z' }, ctrl) && !a.tab().editor.dirty()
+        a.prompt = .Files
+        assert a.ime_cursor(w).active == 0
+    }
+}

@@ -25,7 +25,7 @@ fn status_bar(t: Tab, update: UpdateStatus, mut v: ui.View<Msg>) {
     let stats = statistics(t.article.words)
     let width = v.measure_text(stats, face)
     let label = match update {
-        .Downloading => "Downloading…"
+        .Downloading(n) => "Downloading $n%"
         .Ready => "Update ready"
         .Manual => "Update available"
         _ => "Markdown"

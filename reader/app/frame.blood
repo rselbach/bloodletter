@@ -15,6 +15,7 @@ struct FrameCache {
     folder: str = ""
     outline: bool = false
     focused: bool = false
+    ime: ui.ImeCursor = ui.ImeCursor.inactive()
 }
 
 fn Frame.new(move win: ui.Window, move tabs: Vec<Tab>, dir: str) -> Frame needs { ui.WindowHost } {
@@ -34,6 +35,16 @@ fn Frame.advance(mut f: Frame) needs { ui.WindowHost, std.sys.Fs, std.os.Libc } 
     f.scene.invalidate()
 }
 
+fn Reader.ime_cursor(a: Reader, scene: ui.Scene<Msg>) -> ui.ImeCursor {
+    if !(a.prompt is .None) || !a.source_focused() { return ui.ImeCursor.inactive() }
+    let e = a.tab().editor
+    let id = body_id().child("panes").child("source").index(e.mark_row())
+    let .Some(mark) = scene.rect_of(id.child("mark").child("ink")) else { return ui.ImeCursor.inactive() }
+    // Wayland uses the location only. Keep the rectangle fixed while the
+    // preedit changes, since enabling text-input-v3 again resets composition.
+    ui.ImeCursor.at(ui.Rect.new(mark.x, mark.y, 2.0, mark.h), 0, 0)
+}
+
 fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: FrameCache,
     mut events: buf<ui.engine.HostEvent>, wait: u64)
     needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Stdio } {
@@ -51,9 +62,17 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
     } else { .None }
     cache.outline = a.tab().outline
     if a.refresh_content(mut win, cache.folder) { scene.invalidate() }
+    if !(a.prompt is .None) || !a.source_focused() { a.tabs[a.index].editor.preedit = "" }
     let kind = scene.step_host_with(a, mut win, draw)
     if !(kind is ui.engine.FrameKind.Idle) || win.has_pending_submit() {
         let _ = win.present(mut scene, kind, scene.wants_frame())
+    }
+    if win.has_cap(ui.CAP_IME) {
+        let cursor = a.ime_cursor(scene)
+        if cache.ime != cursor {
+            let _ = win.set_ime_cursor(cursor)
+            cache.ime = cursor
+        }
     }
     if a.restore { a.restore_view(mut scene) }
     else if anchor is .Some(position) { restore_page(mut a, mut scene, position) }
@@ -65,7 +84,10 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
     let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
     let count = win.poll_window(wait, mut into, mut scene, ui.OutlineText {})
     for i in 0..count {
-        if events[i].kind == ui.engine.EV_FOCUS { cache.focused = true }
+        if events[i].kind == ui.engine.EV_FOCUS {
+            cache.focused = true
+            cache.ime = ui.ImeCursor.inactive()
+        }
         let waiting = a.prompt is .Waiting(_)
         let reviewing = a.next is .Quit(_) || a.prompt is .Reviewing
         route(mut a, mut win, mut scene, events[i])
