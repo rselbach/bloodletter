@@ -18,13 +18,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  validate:
     if: github.event_name == 'push' && !github.event.deleted
-    runs-on: macos-26
-    environment: release
-    timeout-minutes: 45
-    outputs:
-      commit: ${{ steps.build.outputs.commit }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Validate release tag
         run: |
@@ -33,6 +29,14 @@ jobs:
             exit 1
           fi
 
+  build:
+    needs: validate
+    runs-on: macos-26
+    environment: release
+    timeout-minutes: 45
+    outputs:
+      commit: ${{ steps.build.outputs.commit }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -88,8 +92,71 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  linux:
+    needs: validate
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            blood_arch: x86_64
+            blood_sha: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+            wgpu_sha: 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            blood_arch: arm64
+            blood_sha: d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e
+            wgpu_sha: 015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
+    runs-on: ${{ matrix.runner }}
+    name: Linux (${{ matrix.arch }})
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-19 lld-19 patchelf desktop-file-utils libglib2.0-dev \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libfreetype-dev libharfbuzz-dev libfontconfig-dev
+          echo /usr/lib/llvm-19/bin >> "${GITHUB_PATH}"
+
+      - name: Install Blood 0.0.23 and wgpu-native v29.0.1.1
+        working-directory: ${{ runner.temp }}
+        run: |
+          [[ "$(uname -m)" == "${{ matrix.arch }}" ]]
+          blood=https://github.com/anomalyco/blood/releases/download/v0.0.23
+          wgpu=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
+          curl -fsSL --retry 3 -o blood.tar.gz \
+            "${blood}/blood-0.0.23-linux-${{ matrix.blood_arch }}.tar.gz"
+          curl -fsSL --retry 3 -o wgpu.zip \
+            "${wgpu}/wgpu-linux-${{ matrix.arch }}-release.zip"
+          echo '${{ matrix.blood_sha }}  blood.tar.gz' | sha256sum -c -
+          echo '${{ matrix.wgpu_sha }}  wgpu.zip' | sha256sum -c -
+          mkdir blood
+          tar -xzf blood.tar.gz -C blood
+          echo "${RUNNER_TEMP}/blood" >> "${GITHUB_PATH}"
+          unzip -q wgpu.zip 'include/webgpu/*.h' lib/libwgpu_native.so
+          sudo install -d /usr/local/include/webgpu
+          sudo install -m 644 include/webgpu/*.h /usr/local/include/webgpu/
+          sudo install -m 755 lib/libwgpu_native.so /usr/local/lib/
+
+      - name: Test, package and verify the installed archive
+        run: scripts/release-linux.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloodletter-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   publish:
-    needs: build
+    needs: [build, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -97,7 +164,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bloodletter-macos-arm64
+          pattern: bloodletter-*
+          merge-multiple: true
 
       - name: Publish the verified release
         env:
@@ -107,8 +175,11 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           dmg="Bloodletter-${version}-macos-arm64.dmg"
           zip="${dmg%.dmg}.zip"
-          sha256sum -c "${dmg}.sha256"
-          sha256sum -c "${zip}.sha256"
+          assets=()
+          for file in "${dmg}" "${zip}" "Bloodletter-${version}-linux-"{x86_64,aarch64}.tar.gz; do
+            sha256sum -c "${file}.sha256"
+            assets+=("${file}" "${file}.sha256")
+          done
           commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF}" --jq .sha)"
           if [[ "${commit}" != "${BUILD_COMMIT}" ]]; then
             echo "::error::Release tag moved after checkout" >&2
@@ -120,7 +191,7 @@ jobs:
           fi
           gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
             --verify-tag --generate-notes --prerelease="${prerelease}" \
-            "${dmg}" "${dmg}.sha256" "${zip}" "${zip}.sha256"
+            "${assets[@]}"
 
   feed:
     needs: publish

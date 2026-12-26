@@ -5,7 +5,30 @@ Blood's GitHub-flavored Markdown parser.
 
 ## Linux editor and reader
 
-### Build and run
+### Install a release
+
+From [GitHub Releases](https://github.com/rselbach/bloodletter/releases), download
+the Linux `.tar.gz` for your `uname -m` architecture (`x86_64` or `aarch64`) and
+its matching `.sha256` file. In the download directory, set the release version
+without the leading `v` and run the following commands.
+
+```sh
+version=0.1.0
+arch=$(uname -m)
+archive="Bloodletter-${version}-linux-${arch}.tar.gz"
+sha256sum -c "${archive}.sha256" &&
+  tar -xzf "${archive}" &&
+  "./bloodletter-linux-${arch}/install"
+```
+
+The archives are built on Ubuntu 24.04 and bundle wgpu-native. You need
+the Wayland and X11 libraries, GLib/GIO, HarfBuzz, FreeType, Fontconfig,
+fonts and a Vulkan driver. The installer puts the app under `~/.local` and
+adds a desktop entry and a `bl` shortcut when available. Add `~/.local/bin`
+to your `PATH` to use it.
+Run `./install uninstall` from the extracted directory to remove the app.
+
+### Build from source
 
 Use Blood 0.0.23, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
 install the development packages for Blood's Wayland and X11 backends.
@@ -15,6 +38,9 @@ sudo apt install make curl clang lld libwayland-dev libxkbcommon-dev libxcb1-dev
   libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
   fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev xdg-desktop-portal
 ```
+
+On Ubuntu 24.04, use `clang-19 lld-19` in the command above and run
+`export PATH="/usr/lib/llvm-19/bin:$PATH"` before building.
 
 Download the [wgpu-native v29.0.1.1 Linux release](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)
 for your architecture. From the extracted directory, install its headers and shared library.
@@ -41,8 +67,8 @@ so the build uses the unmodified UI as a local workspace member in `reader/pkg`.
 ### Install and distribute
 
 With `patchelf` installed, run `make install` to install under `~/.local`.
-The installer adds a desktop entry for Markdown files and a `bl` shortcut
-when the name is available. Add `~/.local/bin` to your `PATH` to use it.
+Run `make uninstall` to remove the app. Both the source and archive installers
+support `PREFIX` and `DESTDIR` and leave your documents and view settings in place.
 
 ```sh
 bl
@@ -54,16 +80,8 @@ again selects its existing tab across windows. On X11 the app asks the window
 manager to activate that window. On Wayland you may need to focus it yourself.
 Without a session bus each launch runs independently.
 
-`make dist` creates `bloodletter-linux-<architecture>.tar.gz` with the app,
-a private copy of wgpu-native, the desktop entry, icon and installer.
-Extract it and run `./install` on a compatible Linux system. The target needs
-the Wayland and X11 libraries, GLib/GIO, HarfBuzz, FreeType, Fontconfig,
-fonts and a Vulkan driver. Blood and the development headers are only needed
-to build from source.
-
-Run `make uninstall` from the source tree or `./install uninstall` from the
-archive to remove the app. Both support `PREFIX` and `DESTDIR` and leave
-your documents and view settings in place.
+`make dist` creates `bloodletter-linux-<architecture>.tar.gz` with the same
+contents as a release archive.
 
 ### Use
 
@@ -175,16 +193,21 @@ app's identity, version, architecture, Developer ID and notarization before
 replacing the bundle. A read-only copy offers the DMG instead. Local builds
 and prereleases only check manually and never replace themselves.
 
-### Release
+## Release
 
-Push a tag such as `v0.1.0` to publish an Apple silicon DMG, update ZIP and
-SHA-256 checksums on GitHub Releases. A tag such as `v0.2.0-rc.1` creates a prerelease.
-The app uses the numeric part of the tag as its version and the Actions run
-number as its build number.
+Push a tag such as `v0.1.0` to publish an Apple silicon DMG and update ZIP,
+Linux x86-64 and ARM64 archives, and a SHA-256 checksum for each download.
+A tag such as `v0.2.0-rc.1` creates a prerelease.
 
-The [release workflow](.github/workflows/release.yml) tests and builds the app,
-signs and notarizes the app and disk image, staples both and verifies the
-packaged copies. Stable tags also publish [update.json](https://rselbach.github.io/bloodletter/update.json)
+The [release workflow](.github/workflows/release.yml) tests and builds each
+target on a native runner. It installs each Linux archive into a temporary
+directory and checks the desktop entry, bundled renderer and launcher.
+All three builds must pass before publication.
+
+On macOS the app uses the numeric part of the tag as its version and the
+Actions run number as its build number. The workflow signs and notarizes
+the app and disk image, staples both and verifies the packaged copies.
+Stable tags also publish [update.json](https://rselbach.github.io/bloodletter/update.json)
 through GitHub Pages after checking the published downloads. Keep the Apple
 credentials and `SPARKLE_EDDSA_PRIVATE_KEY` in the tag-restricted `release`
 environment. The signing tool checks that the Ed25519 key matches the public
