@@ -1,0 +1,3 @@
+#!/bin/sh
+# Launch Blood Letter or open files in its existing windows.
+exec /usr/bin/open -b local.bloodletter.editor -- "$@"

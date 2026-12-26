@@ -8,6 +8,7 @@ app:
 	mkdir -p "$(contents)/MacOS" "$(contents)/Resources/en.lproj" "$(updates)/Contents/MacOS"
 	blood build -o "$(contents)/MacOS/Bloodletter"
 	cp Info.plist "$(contents)/"
+	install -m 755 scripts/bl "$(contents)/Resources/bl"
 	cp assets/InfoPlist.strings "$(contents)/Resources/en.lproj/"
 	cp updates/Info.plist "$(updates)/Contents/"
 	$(swift) -O -emit-library -import-objc-header updates/Updates.h updates/*.swift \

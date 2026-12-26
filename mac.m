@@ -3,6 +3,7 @@
 // notifications never re-enter the document model.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <copyfile.h>
 #import "state.h"
 #import "updates/Updates.h"
 
@@ -387,6 +388,25 @@ static void installMenus(void) {
     [windows addItemWithTitle:@"Merge All Windows" action:@selector(mergeAllWindows:) keyEquivalent:@""];
 }
 
+static void installLauncher(void) {
+    NSURL *source = [NSBundle.mainBundle URLForResource:@"bl" withExtension:nil];
+    if (!source) return;
+
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *bin = [files.homeDirectoryForCurrentUser URLByAppendingPathComponent:@".local/bin" isDirectory:YES];
+    NSError *error = nil;
+    if (![files createDirectoryAtURL:bin withIntermediateDirectories:YES attributes:nil error:&error]) {
+        NSLog(@"Blood Letter couldn't create %@: %@", bin.path, error);
+        return;
+    }
+    NSURL *launcher = [bin URLByAppendingPathComponent:@"bl"];
+    // Leave existing commands, including dangling symlinks, alone.
+    if (copyfile(source.fileSystemRepresentation, launcher.fileSystemRepresentation, NULL,
+                 COPYFILE_DATA | COPYFILE_STAT | COPYFILE_EXCL | COPYFILE_NOFOLLOW_DST) && errno != EEXIST) {
+        NSLog(@"Blood Letter couldn't install bl: %s", strerror(errno));
+    }
+}
+
 void bl_start(const uint8_t *page, size_t n) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -395,11 +415,14 @@ void bl_start(const uint8_t *page, size_t n) {
         controller.hosts = [NSMutableDictionary dictionary];
         controller.events = [NSMutableArray array];
         controller.page = string(page,n);
-        NSURL *url = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"Updates.bundle"];
-        if (url && [NSBundle.mainBundle.bundleIdentifier isEqual:@"local.bloodletter.editor"]) {
-            Class updater = [NSBundle bundleWithURL:url].principalClass;
-            controller.updates = [updater new];
-            [controller.updates start:^{ [controller enqueue:@"restart" from:nil]; }];
+        if ([NSBundle.mainBundle.bundleIdentifier isEqual:@"local.bloodletter.editor"]) {
+            installLauncher();
+            NSURL *url = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"Updates.bundle"];
+            if (url) {
+                Class updater = [NSBundle bundleWithURL:url].principalClass;
+                controller.updates = [updater new];
+                [controller.updates start:^{ [controller enqueue:@"restart" from:nil]; }];
+            }
         }
         NSApp.delegate = controller;
         installMenus();

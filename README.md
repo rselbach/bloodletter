@@ -22,6 +22,10 @@ SQLite state and update tests.
 
 ## Use
 
+On launch, the app installs `~/.local/bin/bl` if that path is free. With
+`~/.local/bin` on your `PATH`, run `bl` to launch or focus Blood Letter, or
+pass one or more existing files, for example `bl README.md "examples/After hours.md"`.
+
 - Press ⌘1, ⌘2, or ⌘3 for Edit, Split, or Read. Use the outline to jump to a heading.
 - Press ⌘N or ⌘T for a new tab and ⇧⌘N for a separate window. Drag a tab out
   to make a window, or choose Window → Merge All Windows to bring them together.
