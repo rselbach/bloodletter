@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test the Linux workspace and stage a verified archive for the tagged release.
+# Test the Linux workspace and stage the downloads for a tagged release.
 set -euo pipefail
 umask 022
 
@@ -8,7 +8,7 @@ umask 022
 [[ "${GITHUB_RUN_NUMBER}" =~ ^[1-9][0-9]*$ ]]
 arch="$(uname -m)"
 archive="bloodletter-linux-${arch}"
-filename="Bloodletter-${GITHUB_REF_NAME#v}-linux-${arch}.tar.gz"
+filename="Bloodletter-${GITHUB_REF_NAME#v}-linux-${arch}"
 output="${RUNNER_TEMP}/release"
 staging="$(mktemp -d "${RUNNER_TEMP}/bloodletter.XXXXXXXX")"
 metadata="${PWD}/reader/app/version.blood"
@@ -34,7 +34,7 @@ PREFIX="${prefix}" "${staging}/${archive}/install"
 desktop-file-validate "${prefix}/share/applications/blood-letter.desktop"
 # Catch a missing renderer or a runpath that still uses the build machine's copy.
 renderer="$(
-  ldd "${prefix}/bin/bloodletter" \
+  ldd "${prefix}/lib/bloodletter/bloodletter" \
     | awk '$1 == "libwgpu_native.so" {print $3}'
 )"
 if [[ ! "${renderer}" -ef "${prefix}/lib/bloodletter/libwgpu_native.so" ]]; then
@@ -56,6 +56,9 @@ HOME="${home}" "${runtime}/bloodletter" "${archive}.tar.gz" "${expected}"$'\n'
 [[ "$("${runtime}/bloodletter" --version)" == "${expected}" ]]
 
 mkdir "${output}"
-mv "${archive}.tar.gz" "${output}/${filename}"
+mv "${archive}.tar.gz" "${output}/${filename}.tar.gz"
+scripts/package-linux.sh "${staging}/${archive}" "${output}/${filename}"
 cd "${output}"
-sha256sum "${filename}" > "${filename}.sha256"
+for file in "${filename}".*; do
+  sha256sum "${file}" > "${file}.sha256"
+done

@@ -10,9 +10,26 @@ and view settings. Document text and unsaved edits stay out of it.
 ### Install a release
 
 From [GitHub Releases](https://github.com/rselbach/bloodletter/releases), download
-the Linux `.tar.gz` for your `uname -m` architecture (`x86_64` or `aarch64`) and
-its matching `.sha256` file. In the download directory, set the release version
-without the leading `v` and run the following commands.
+one Linux file for your `uname -m` architecture (`x86_64` or `aarch64`) and
+its matching `.sha256` file. Verify it with `sha256sum -c <filename>.sha256`
+in the download directory. Replace `<filename>` with the full package name.
+
+| Format | Install or run |
+| --- | --- |
+| Debian / Ubuntu `.deb` | `sudo apt install ./<filename>` |
+| Fedora `.rpm` | `sudo dnf install ./<filename>` |
+| Arch `.pkg.tar.zst` | `sudo pacman -U ./<filename>` |
+| AppImage | `chmod +x ./<filename> && ./<filename>` |
+| Flatpak | `flatpak install --user ./<filename>` |
+| Snap | `sudo snap install --dangerous --classic ./<filename>` |
+
+These are direct downloads. Flatpak uses the Freedesktop 25.08 runtime from
+Flathub. The Snap has no store signature and uses classic confinement, which
+gives it the same host access as a native application. Both the Snap and
+AppImage use the host libraries listed below.
+
+For a per-user installation with built-in updates, choose the `.tar.gz`.
+Set the release version without the leading `v` and run the following commands.
 
 ```sh
 version=0.1.0
@@ -25,7 +42,8 @@ sha256sum -c "${archive}.sha256" &&
 
 The archives are built on Ubuntu 24.04 and bundle wgpu-native. You need
 the Wayland and X11 libraries, GLib/GIO, SQLite 3, OpenSSL 3, HarfBuzz, FreeType,
-Fontconfig, fonts and a Vulkan driver. Updates use `curl` and GNU tar.
+Fontconfig, fonts, a Vulkan driver and a desktop portal for file dialogs.
+Updates use `curl` and GNU tar.
 The installer puts the app under `~/.local` and adds a desktop entry and a
 `bl` shortcut when available. Add `~/.local/bin` to your `PATH` to use it.
 Run `./install uninstall` from the extracted directory to remove the app.
@@ -45,8 +63,8 @@ normal quit. Cancelling a save prompt cancels the restart.
 
 Once all windows approve closing, Blood Letter tests the new executable’s
 version and swaps the executable and renderer together. Restart reopens
-your saved files. Custom prefixes and read-only installations offer the
-release page instead. Source builds and prereleases only check manually
+your saved files. Packages, custom prefixes and read-only installations offer
+the release page instead. Source builds and prereleases only check manually
 and never replace themselves.
 
 ### Build from source
@@ -226,13 +244,17 @@ and prereleases only check manually and never replace themselves.
 ## Release
 
 Push a tag such as `v0.1.0` to publish an Apple silicon DMG and update ZIP,
-Linux x86-64 and ARM64 archives, and a SHA-256 checksum for each download.
+all seven Linux formats above for x86-64 and ARM64, and a SHA-256 checksum
+for each download.
 A tag such as `v0.2.0-rc.1` creates a prerelease.
 
 The [release workflow](.github/workflows/release.yml) tests and builds each
 target on a native runner. It installs each Linux archive into a temporary
 directory and checks the desktop entry, bundled renderer, launcher and
-atomic update. Both platforms use the Actions run number to order updates.
+atomic update. It builds each package from that archive and verifies the
+packaged executable's version. Only the Linux tarballs go into the signed
+feed alongside the macOS downloads. Both platforms use the Actions run number
+to order updates.
 All three builds must pass before publication.
 
 On macOS the app uses the numeric part of the tag as its version.
