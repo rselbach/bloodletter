@@ -8,7 +8,7 @@ struct Tab {
     path: str = ""
     draft: u64 = 0
     mode: viewstate.Mode = .Read
-    zoom: i32 = 100
+    zoom: i32 = core.ZOOM_DEFAULT
     outline: bool = false
     follow: Follow = .Page
     active: Option<u64> = .None
@@ -53,9 +53,7 @@ struct Reader {
 
 fn Reader.tab(a: Reader) -> view Tab { a.tabs[a.index] }
 
-fn external(url: str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")
-}
+fn external(url: str) -> bool { core.is_external_url(url) }
 
 fn window_id() -> ui.Id { ui.key("workspace").child("window") }
 
@@ -164,7 +162,7 @@ fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Scroll(dy) => { a.tabs[a.index].follow = .Page; a.scroll += dy }
         .Section(next) => { a.tabs[a.index].follow = .Page; a.section = .Some(next) }
-        .Size(step) => a.tabs[a.index].zoom = if step == 0 { 100 } else { std.num.clamp(a.tab().zoom + step, 80, 160) }
+        .Size(step) => a.tabs[a.index].zoom = core.step_zoom(a.tab().zoom, step)
         .Open(url) => {
             // Releasing a text selection inside the same link can also
             // activate the link's button. Dialog links are independent.

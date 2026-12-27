@@ -33,7 +33,7 @@ fn Tab.resume(mut t: Tab, dir: str) needs { std.sys.Fs, viewstate.SQLite } {
     }
     t.mode = p.mode
     t.follow = if p.mode == .Read { .Page } else { .Caret }
-    t.zoom = std.num.clamp(p.zoom, 80, 160)
+    t.zoom = core.clamp_zoom(p.zoom)
     t.outline = p.outline
     t.page_y = std.num.max(0.0, p.page.to_f32())
     t.editor.selection = ui.doc.Selection {

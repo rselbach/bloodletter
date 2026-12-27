@@ -47,14 +47,13 @@ struct Heading {
 priv fn heading_label(cell: Cell) -> str {
     let label = ""
     for run in cell.runs { label.push(run.text) }
-    let title = std.text.join(std.text.split_whitespace(label), " ")
-    if title.is_empty() { "Untitled" } else { move title }
+    core.normalize_heading_label(label)
 }
 
 struct Article {
     preview: Preview = Preview {}
     words: u64 = 0
-    ink: Vec<Ink> = []
+    ink: Vec<core.Ink> = []
     blocks: Vec<Block> = []
     headings: Vec<Heading> = []
 }
@@ -123,26 +122,12 @@ fn InlineState.accept(mut s: InlineState, event: md.Inline) {
     }
 }
 
-priv fn Article.count(mut a: Article, text: str) {
-    for word in std.text.words_views(text) {
-        if word != "|" && word != "—" && word != "·" { a.words += 1 }
-    }
-}
-
 // Match the macOS reader's prose rules in the same pass that builds the
 // preview. Formatting can split a word across several inline events.
 priv fn Article.prose(mut a: Article, mut parser: md.Inlines, bytes: [u8]) -> Cell {
     let s = InlineState {}
-    let visible = std.bytes.Bytes.new()
-    parser.parse(bytes) { event =>
-        match event {
-            .Text { text } | .Code { text } | .Autolink { text, .. } if s.images == 0 => visible.push_bytes(text)
-            .Break { .. } => visible.push_str(" ")
-            _ => ()
-        }
-        s.accept(event)
-    }
-    a.count(visible.into_str_lossy())
+    let visible = core.parse_prose(mut parser, bytes) { event => s.accept(event) }
+    a.words += core.count_words(visible)
     move s.cell
 }
 
@@ -181,7 +166,7 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
 }
 
 fn parse(source: str) -> Article {
-    let a = Article { ink: Vec.filled<Ink>(source.len(), .Plain) }
+    let a = Article { ink: Vec.filled<core.Ink>(source.len(), .Plain) }
     let depth: u64 = 0
     let quotes: u64 = 0
     let marker = ""
@@ -190,7 +175,7 @@ fn parse(source: str) -> Article {
     md.parse_events(source, .Gfm) { batch, mut parser =>
         for i in 0..batch.events.len() {
             let event = batch.events[i]
-            highlight(mut a.ink, raw, batch.sources[i], event, quotes > 0)
+            core.highlight(mut a.ink, raw, batch.sources[i], event, quotes > 0)
             let b = Block { depth, quote: quotes > 0 }
             match event {
                 .Quote { count } => { quotes += count; continue }
@@ -220,11 +205,11 @@ fn parse(source: str) -> Article {
                     b.kind = .Code
                     b.pan_owner = a.blocks.len()
                     let code = utf8(text.slice(batch.text))
-                    a.count(code)
+                    a.words += core.count_words(code)
                     b.cells.push(Cell { runs: [Run { text: code.replace("\t", "    ") }] })
                 }
                 .Table { text, layout } => {
-                    a.count(utf8(text.slice(batch.text)))
+                    a.words += core.count_words(utf8(text.slice(batch.text)))
                     a.table(mut parser, text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, depth, quotes > 0)
                     marker = ""
                     task = .None

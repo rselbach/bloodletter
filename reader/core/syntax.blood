@@ -1,9 +1,32 @@
-namespace reader
+namespace core
+
+pub const FOREGROUND: u32 = 0xe2e1df
+pub const ACCENT: u32 = 0xfa8070
 
 // These colors are indexed by original UTF-8 byte offsets. Container events
 // can overlap their children, which refine the color of the same source bytes.
 @derive(Copy, Eq)
-enum Ink { Plain, Heading, Marker, Emphasis, Code, Link, Quote, Checked }
+pub enum Ink { Plain, Heading, Marker, Emphasis, Code, Link, Quote, Checked }
+
+pub fn Ink.color(ink: Ink) -> u32 {
+    match ink {
+        .Plain => FOREGROUND
+        .Heading => 0xff9b86
+        .Marker => ACCENT
+        .Emphasis => 0xd3b8e4
+        .Code | .Checked => 0x89cabc
+        .Link => 0x94baf0
+        .Quote => 0xc8c6b6
+    }
+}
+
+@derive(Copy, Eq)
+pub struct InkSpan {
+    start: u64
+    length: u64
+    rgb: u32
+    bold: bool
+}
 
 priv fn paint(mut ink: Vec<Ink>, start: u64, end: u64, color: Ink) {
     for i in start..end { ink[i] = color }
@@ -115,7 +138,7 @@ priv fn inline_ink(mut ink: Vec<Ink>, s: [u8], span: md.Span, table: bool) {
     }
 }
 
-fn highlight(mut ink: Vec<Ink>, source: [u8], span: md.Span, block: md.Block, quoted: bool) {
+pub fn highlight(mut ink: Vec<Ink>, source: [u8], span: md.Span, block: md.Block, quoted: bool) {
     let start = span.start
     let end = span.end
     if start >= end { return }
@@ -146,4 +169,36 @@ fn highlight(mut ink: Vec<Ink>, source: [u8], span: md.Span, block: md.Block, qu
         }
         _ => ()
     }
+}
+
+// Collapse per-byte UTF-8 Ink colors into contiguous UTF-16 spans for AppKit.
+pub fn utf16_marks(source: str, ink: [Ink]) -> Vec<InkSpan> {
+    let marks: Vec<InkSpan> = []
+    if ink.len != source.len() { return marks }
+    let byte: u64 = 0
+    let unit: u64 = 0
+    let active = Ink.Plain
+    let run_start: u64 = 0
+    let run_len: u64 = 0
+    while byte < source.len() {
+        let ch = std.text.decode_char(source, byte)
+        let size: u64 = if ch.len == 4 { 2 } else { 1 }
+        let kind = ink[byte]
+        if kind != active {
+            if active != .Plain && run_len > 0 {
+                marks.push(InkSpan { start: run_start, length: run_len, rgb: active.color(), bold: active == .Heading })
+            }
+            active = kind
+            run_start = unit
+            run_len = if kind == .Plain { 0 } else { size }
+        } else if active != .Plain {
+            run_len += size
+        }
+        byte += ch.len
+        unit += size
+    }
+    if active != .Plain && run_len > 0 {
+        marks.push(InkSpan { start: run_start, length: run_len, rgb: active.color(), bold: active == .Heading })
+    }
+    marks
 }

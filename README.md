@@ -1,9 +1,11 @@
 # Blood Letter
 
-Blood Letter is a Markdown editor and reader for macOS and Linux. Both use
-Blood's GitHub-flavored Markdown parser and the same [Blood package](reader/viewstate)
-to save per-document view settings in SQLite. The database stores file paths
-and view settings. Document text and unsaved edits stay out of it.
+Blood Letter is a Markdown editor and reader for macOS and Linux. Both share
+Blood packages for GitHub-flavored Markdown analysis, syntax highlighting,
+document rules ([reader/core](reader/core)), and per-document SQLite view
+settings ([reader/viewstate](reader/viewstate)), while keeping native UI and OS
+integration platform-specific. The database stores file paths and view settings.
+Document text and unsaved edits stay out of it.
 
 ## Linux editor and reader
 

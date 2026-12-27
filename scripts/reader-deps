@@ -14,7 +14,7 @@ curl -fsSL --retry 3 -o "${tmp}/blood.tar.gz" \
   "https://codeload.github.com/anomalyco/blood/tar.gz/${commit}"
 echo "${digest}  ${tmp}/blood.tar.gz" | sha256sum -c -
 set --
-for pkg in abi ansi color gpu html image md motion svg xml verify ui; do
+for pkg in abi color gpu image motion svg xml verify ui; do
   set -- "$@" "blood-${commit}/pkg/${pkg}"
 done
 tar -xzf "${tmp}/blood.tar.gz" -C "${tmp}" --strip-components=1 "$@"

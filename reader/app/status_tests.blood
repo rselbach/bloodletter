@@ -1,10 +1,6 @@
 namespace reader
 
-test "reading time uses the same prose and 220 word boundaries as macOS" {
-    assert statistics(0) == "0 words    ·    0 min read"
-    assert statistics(1) == "1 word    ·    1 min read"
-    assert statistics(220).ends_with("1 min read")
-    assert statistics(221).ends_with("2 min read")
+test "reading time uses the same prose rules as macOS" {
     assert parse("# *Troy* and [Abed](greendale.md)\n\n![Campus at dusk](greendale.svg)").words == 3
     assert parse("Green**dale** · Community — College\n\n- [x] `Film club`").words == 5
     assert parse("~~~\nTroy\tBarnes\n~~~").words == 2

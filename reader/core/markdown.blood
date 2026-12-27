@@ -1,0 +1,94 @@
+namespace core
+
+pub struct Heading {
+    label: str
+    level: u64
+    offset: u64
+}
+
+pub struct Analysis {
+    headings: Vec<Heading> = []
+    marks: Vec<InkSpan> = []
+    words: u64 = 0
+}
+
+// Inline events keep link labels while dropping link targets, emphasis
+// delimiters and the alternative text of successfully parsed images.
+pub fn parse_prose(mut inlines: md.Inlines, bytes: [u8], each: |md.Inline| -> ()) -> str {
+    let out = std.bytes.Bytes.new()
+    let images: u64 = 0
+    inlines.parse(bytes) { token =>
+        match token {
+            .Image { .. } => images += 1
+            .EndImage => images -= 1
+            .Text { text } | .Code { text } | .Autolink { text, .. } if images == 0 => out.push_bytes(text)
+            .Break { .. } => out.push_str(" ")
+            _ => ()
+        }
+        each(token)
+    }
+    out.into_str_lossy()
+}
+
+pub fn prose_text(mut inlines: md.Inlines, bytes: [u8]) -> str {
+    parse_prose(mut inlines, bytes) { _ => () }
+}
+
+pub fn count_words(text: str) -> u64 {
+    let words: u64 = 0
+    for word in std.text.words_views(text) {
+        if word != "|" && word != "—" && word != "·" { words += 1 }
+    }
+    words
+}
+
+pub fn normalize_heading_label(raw: str) -> str {
+    let title = std.text.join(std.text.split_whitespace(raw), " ")
+    if title.is_empty() { "Untitled" } else { move title }
+}
+
+pub fn statistics(words: u64) -> str {
+    let noun = if words == 1 { "word" } else { "words" }
+    "$words $noun    ·    ${(words + 219) / 220} min read"
+}
+
+pub fn render_html(source: str) -> str {
+    md.to_html_with(source, md.Options.gfm())
+}
+
+// Single-pass GFM analysis producing full inline syntax spans and headings
+// indexed in UTF-16 code units for AppKit's NSTextView.
+pub fn analyze_utf16(source: str) -> Analysis {
+    let analysis = Analysis {}
+    let ink = Vec.filled<Ink>(source.len(), .Plain)
+    let raw: [u8] = source
+    let quotes: u64 = 0
+    let byte: u64 = 0
+    let offset: u64 = 0
+    md.parse_events(source, .Gfm) { batch, mut inlines =>
+        for i in 0..batch.events.len {
+            let span = batch.sources[i]
+            let event = batch.events[i]
+            highlight(mut ink, raw, span, event, quotes > 0)
+            match event {
+                .Quote { count } => quotes += count
+                .EndQuote { count } => quotes -= count
+                .Para { text, .. } => analysis.words += count_words(prose_text(mut inlines, text.slice(batch.text)))
+                .Code { text, .. } => analysis.words += count_words(std.text.from_utf8_slice(text.slice(batch.text)) ?? "")
+                .Table { text, .. } => analysis.words += count_words(std.text.from_utf8_slice(text.slice(batch.text)) ?? "")
+                .Heading { level, text } => {
+                    let label = prose_text(mut inlines, text.slice(batch.text))
+                    analysis.words += count_words(label)
+                    if span.start >= byte {
+                        offset += viewstate.units(source[byte..span.start])
+                        byte = span.start
+                    }
+                    analysis.headings.push(Heading { label: move label, level, offset })
+                }
+                _ => ()
+            }
+        }
+    }
+    analysis.marks = utf16_marks(source, ink.view_of())
+    analysis
+}

@@ -29,15 +29,15 @@ test "links are explicit, HTML is text and image alt text stays separate" {
     assert runs[0].link == "https://example.com"
     assert runs[2].image_path == "campus.svg" && runs[2].text == "Abed"
     assert a.blocks[1].cells[0].runs[0].text.contains("<script>Greendale</script>")
-    assert external("https://example.com") && external("mailto:troy@example.com")
-    assert !external("file:///tmp/Troy") && !external("javascript:void(0)")
+    assert core.is_external_url("https://example.com") && core.is_external_url("mailto:troy@example.com")
+    assert !core.is_external_url("file:///tmp/Troy") && !core.is_external_url("javascript:void(0)")
 }
 
 test "image paths are checked after decoding and keep plus signs" {
-    assert image_path("./Greendale/Film%20+%20TV.SVG") is .Some(p) && p == "./Greendale/Film + TV.SVG"
+    assert core.safe_image_path("./Greendale/Film%20+%20TV.SVG") is .Some(p) && p == "./Greendale/Film + TV.SVG"
     for path in ["//example.com/troy.jpg", "/troy.jpg", "../troy.jpg", "Abed/%2e%2e%2ftroy.jpg",
         "https://example.com/troy.jpg", "file:/Troy.jpg", "Troy%00.png", "Troy.md", "bad%ZZ.png"] {
-        assert image_path(path).is_none()
+        assert core.safe_image_path(path).is_none()
     }
 }
 
@@ -52,9 +52,9 @@ test "a local image can be read but neither file nor directory symlinks are foll
         std.sys.write_text(image_file, "Greendale")?
         std.os.symlink(image_file, std.path.join(root, "Abed.png"))?
         std.os.symlink(gallery, std.path.join(root, "AV"))?
-        assert read_image(root, "Film/Troy.png") is .Some(data) && data.len() == 9
-        assert read_image(root, "Abed.png").is_none()
-        assert read_image(root, "AV/Troy.png").is_none()
+        assert core.read_local_image(root, "Film/Troy.png") is .Some(data) && data.len() == 9
+        assert core.read_local_image(root, "Abed.png").is_none()
+        assert core.read_local_image(root, "AV/Troy.png").is_none()
     }
 }
 

@@ -1,43 +1,9 @@
 namespace reader
 
-priv fn expect_ink(a: Article, text: str, needle: str, tone: Ink) {
+priv fn expect_ink(a: Article, text: str, needle: str, tone: core.Ink) {
     let at = text.find(needle) ?? { assert false; return }
     assert a.ink.len() == text.len()
     for i in at..at + needle.len() { assert a.ink[i] == tone }
-}
-
-test "syntax uses original bytes through BOM, emoji, tabs, CRLF and nested containers" {
-    let text = "\u{feff}# 🎥 Troy\r\n\r\nAbed\r\n---\r\n\r\n> Film\t**club**\r\n> - [X] Record\r\n\r\n12. Greendale\r\n13. Study"
-    let a = parse(text)
-    expect_ink(a, text, "# 🎥 Troy", .Heading)
-    expect_ink(a, text, "Abed\r\n---", .Heading)
-    expect_ink(a, text, "> ", .Marker)
-    expect_ink(a, text, "Film", .Quote)
-    expect_ink(a, text, "**club**", .Emphasis)
-    expect_ink(a, text, "- [X]", .Checked)
-    expect_ink(a, text, "12.", .Marker)
-    expect_ink(a, text, "Greendale", .Plain)
-}
-
-test "literal blocks and matching backtick runs protect Markdown punctuation" {
-    let text = "Troy ``a ` *b*`` and _Abed_\n\n~~~blood\n# Film\n[x](url)\n~~~\n\n    *Study*\n\n```\n## Greendale"
-    let a = parse(text)
-    expect_ink(a, text, "``a ` *b*``", .Code)
-    expect_ink(a, text, "_Abed_", .Emphasis)
-    expect_ink(a, text, "~~~blood\n# Film\n[x](url)\n~~~", .Code)
-    expect_ink(a, text, "*Study*", .Code)
-    expect_ink(a, text, "## Greendale", .Code)
-}
-
-test "links, images, escapes and unfinished delimiters keep raw spelling" {
-    let text = "🎥 [Troy &amp; Abed](film(1).md) ![Library](campus.svg) ~~café~~\n\n\\*study\\* a_b_c `unclosed [Film](unfinished"
-    let a = parse(text)
-    expect_ink(a, text, "Troy &amp; Abed", .Link)
-    expect_ink(a, text, "film(1).md", .Code)
-    expect_ink(a, text, "![", .Marker)
-    expect_ink(a, text, "campus.svg", .Code)
-    expect_ink(a, text, "~~café~~", .Emphasis)
-    expect_ink(a, text, "\\*study\\* a_b_c `unclosed [Film](unfinished", .Plain)
 }
 
 test "editing and undo recolor without resetting selection or changing saved text" {
@@ -55,14 +21,4 @@ test "editing and undo recolor without resetting selection or changing saved tex
         assert !a.tab().editor.dirty() && a.tab().editor.selection.caret == 0
         expect_ink(a.tab().article, text, "Greendale", .Plain)
     }
-}
-
-test "an unfinished opener leaves other emphasis, autolinks and table markers independent" {
-    let text = "*unfinished **Troy** and <https://greendale.example>\n\nFilm | Club\n--- | ---\nAbed | `A`"
-    let a = parse(text)
-    expect_ink(a, text, "*unfinished", .Plain)
-    expect_ink(a, text, "**Troy**", .Emphasis)
-    expect_ink(a, text, "<https://greendale.example>", .Link)
-    expect_ink(a, text, "|", .Marker)
-    expect_ink(a, text, "`A`", .Code)
 }

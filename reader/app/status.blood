@@ -2,11 +2,6 @@ namespace reader
 
 const STATUS_HEIGHT: f32 = 31.0
 
-fn statistics(words: u64) -> str {
-    let noun = if words == 1 { "word" } else { "words" }
-    "$words $noun    ·    ${(words + 219) / 220} min read"
-}
-
 // Like AppKit's selectedRange, report the start of a selection. Each row
 // remembers its logical column, so only the current fragment needs scanning.
 fn Editor.cursor_label(e: Editor) -> str {
@@ -22,7 +17,7 @@ fn status_bar(t: Tab, update: UpdateStatus, mut v: ui.View<Msg>) {
     let ink = v.style(ui.Style { font: face, color: .Some(rgb(SECONDARY)) })
     let background = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
     let room = std.num.max(0.0, v.width() - 2.0 * INSET)
-    let stats = statistics(t.article.words)
+    let stats = core.statistics(t.article.words)
     let width = v.measure_text(stats, face)
     let label = match update {
         .Downloading(n) => "Downloading $n%"

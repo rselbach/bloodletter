@@ -44,7 +44,7 @@ struct Document {
     id: u64 = 0
     untitled: u64 = 1
     mode: viewstate.Mode = .Split
-    zoom: i32 = 100
+    zoom: i32 = core.ZOOM_DEFAULT
     pending: viewstate.Pending = viewstate.Pending {}
     path: str = ""
     saved: str = ""
@@ -52,26 +52,23 @@ struct Document {
 }
 
 fn Document.name(d: Document) -> str {
-    if d.path.is_empty() && d.untitled > 1 { return "Untitled ${d.untitled}.md" }
-    std.path.file_name(d.path) ?? "Untitled.md"
+    if d.path.is_empty() { return core.untitled_name(d.untitled, true) }
+    std.path.file_name(d.path) ?? core.untitled_name(1, true)
 }
 
 fn Document.dirty(d: Document) -> bool { d.saved != d.text }
 
 fn Document.open(path: str) -> Option<Document> needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(path) ?? { return .None }
-    if text.contains("\0") { return .None }
+    let .Some(text) = core.read_document(path) else { return .None }
     .Some(Document { path: path.clone(), saved: text.clone(), text: move text })
 }
 
 fn Document.changed_on_disk(d: Document) -> bool needs { std.sys.Fs } {
-    if d.path.is_empty() { return false }
-    let current = std.sys.Fs.read_text(d.path) ?? { return true }
-    current != d.saved
+    core.changed_on_disk(d.path, d.saved)
 }
 
 fn Document.write(mut d: Document, path: str) -> bool needs { std.os.Libc } {
-    std.os.save_atomic(path, d.text) catch { std.os.Errno { .. } => { return false } }
+    if !core.save_atomic(path, d.text) { return false }
     d.path = path.clone()
     d.saved = d.text.clone()
     true
@@ -82,7 +79,7 @@ fn Document.restore(mut d: Document, dir: str) -> NativeView needs { viewstate.S
     let stored = viewstate.load(dir, d.path) ?? .None
     let p = (stored ?? viewstate.Position {}).utf16(d.text)
     d.mode = p.mode
-    d.zoom = p.zoom
+    d.zoom = core.clamp_zoom(p.zoom)
     d.pending = viewstate.Pending { previous: .Some(p) }
     let start = std.num.min(p.anchor, p.caret)
     NativeView { start, length: std.num.max(p.anchor, p.caret) - start, editor_y: p.editor_y, reader_y: p.page }
@@ -137,11 +134,11 @@ fn Document.may_close(mut d: Document, dir: str) -> bool needs { Mac, std.sys.Fs
 }
 
 fn refresh(d: Document) needs { Mac } {
-    let page = analyze(d.text)
+    let page = core.analyze_utf16(d.text)
     Mac.begin()
     for m in page.marks { Mac.mark(m.start, m.length, m.rgb, m.bold) }
     for h in page.headings { Mac.heading(h.label, h.level, h.offset) }
-    Mac.finish(statistics(page.words), render(d.text))
+    Mac.finish(core.statistics(page.words), core.render_html(d.text))
 }
 
 fn Document.present(d: Document) needs { Mac } {
@@ -155,9 +152,9 @@ fn Document.command(mut d: Document, action: str, dir: str) needs { Mac, std.sys
         "edit" => d.mode = .Edit
         "split" => d.mode = .Split
         "read" => d.mode = .Read
-        "larger" => d.zoom = std.num.min(160, d.zoom + 10)
-        "smaller" => d.zoom = std.num.max(80, d.zoom - 10)
-        "reset" => d.zoom = 100
+        "larger" => d.zoom = core.step_zoom(d.zoom, core.ZOOM_STEP)
+        "smaller" => d.zoom = core.step_zoom(d.zoom, -core.ZOOM_STEP)
+        "reset" => d.zoom = core.step_zoom(d.zoom, 0)
         "change" => {
             Mac.source()
             d.text = response()

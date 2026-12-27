@@ -1,0 +1,7 @@
+Package {
+    name: "core"
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "viewstate", allow_ffi: true }
+    ]
+}

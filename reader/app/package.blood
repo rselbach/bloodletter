@@ -3,7 +3,8 @@ Package {
     entry: "reader.main"
     deps: [
         Dep { name: "viewstate", allow_ffi: true }
-        Dep { name: "md" }
+        Dep { name: "core" }
+        Dep { name: "md", source: .Blood }
         Dep { name: "image" }
         Dep { name: "svg" }
         Dep { name: "ui.doc" }

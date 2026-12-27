@@ -1,0 +1,125 @@
+namespace core
+
+priv fn ink_for(source: str) -> Vec<Ink> {
+    let ink = Vec.filled<Ink>(source.len(), .Plain)
+    let raw: [u8] = source
+    let quotes: u64 = 0
+    md.parse_events(source, .Gfm) { batch, mut _parser =>
+        for i in 0..batch.events.len {
+            let event = batch.events[i]
+            highlight(mut ink, raw, batch.sources[i], event, quotes > 0)
+            match event {
+                .Quote { count } => quotes += count
+                .EndQuote { count } => quotes -= count
+                _ => ()
+            }
+        }
+    }
+    ink
+}
+
+priv fn expect_ink(ink: Vec<Ink>, text: str, needle: str, tone: Ink) {
+    let at = text.find(needle) ?? { assert false; return }
+    assert ink.len() == text.len()
+    for i in at..at + needle.len() { assert ink[i] == tone }
+}
+
+test "syntax uses original bytes through BOM, emoji, tabs, CRLF and nested containers" {
+    let text = "\u{feff}# 🎥 Troy\r\n\r\nAbed\r\n---\r\n\r\n> Film\t**club**\r\n> - [X] Record\r\n\r\n12. Greendale\r\n13. Study"
+    let ink = ink_for(text)
+    expect_ink(ink, text, "# 🎥 Troy", .Heading)
+    expect_ink(ink, text, "Abed\r\n---", .Heading)
+    expect_ink(ink, text, "> ", .Marker)
+    expect_ink(ink, text, "Film", .Quote)
+    expect_ink(ink, text, "**club**", .Emphasis)
+    expect_ink(ink, text, "- [X]", .Checked)
+    expect_ink(ink, text, "12.", .Marker)
+    expect_ink(ink, text, "Greendale", .Plain)
+}
+
+test "literal blocks and matching backtick runs protect Markdown punctuation" {
+    let text = "Troy ``a ` *b*`` and _Abed_\n\n~~~blood\n# Film\n[x](url)\n~~~\n\n    *Study*\n\n```\n## Greendale"
+    let ink = ink_for(text)
+    expect_ink(ink, text, "``a ` *b*``", .Code)
+    expect_ink(ink, text, "_Abed_", .Emphasis)
+    expect_ink(ink, text, "~~~blood\n# Film\n[x](url)\n~~~", .Code)
+    expect_ink(ink, text, "*Study*", .Code)
+    expect_ink(ink, text, "## Greendale", .Code)
+}
+
+test "links, images, escapes and unfinished delimiters keep raw spelling" {
+    let text = "🎥 [Troy &amp; Abed](film(1).md) ![Library](campus.svg) ~~café~~\n\n\\*study\\* a_b_c `unclosed [Film](unfinished"
+    let ink = ink_for(text)
+    expect_ink(ink, text, "Troy &amp; Abed", .Link)
+    expect_ink(ink, text, "film(1).md", .Code)
+    expect_ink(ink, text, "![", .Marker)
+    expect_ink(ink, text, "campus.svg", .Code)
+    expect_ink(ink, text, "~~café~~", .Emphasis)
+    expect_ink(ink, text, "\\*study\\* a_b_c `unclosed [Film](unfinished", .Plain)
+}
+
+test "an unfinished opener leaves other emphasis, autolinks and table markers independent" {
+    let text = "*unfinished **Troy** and <https://greendale.example>\n\nFilm | Club\n--- | ---\nAbed | `A`"
+    let ink = ink_for(text)
+    expect_ink(ink, text, "*unfinished", .Plain)
+    expect_ink(ink, text, "**Troy**", .Emphasis)
+    expect_ink(ink, text, "<https://greendale.example>", .Link)
+    expect_ink(ink, text, "|", .Marker)
+    expect_ink(ink, text, "`A`", .Code)
+}
+
+test "outline follows the parser across emoji, CRLF, setext and fenced code" {
+    let intro = "🎥 Troy\r\n\r\n"
+    let page = analyze_utf16("${intro}Greendale\r\n===\r\n\r\n~~~\r\n# Not a heading\r\n~~~\r\n\r\n## Abed")
+    assert page.headings.len() == 2
+    assert page.headings[0].label == "Greendale"
+    assert page.headings[0].offset == 11
+    assert page.headings[1].level == 2
+    assert page.headings[1].label == "Abed"
+}
+
+test "reader renders GFM and keeps embedded HTML inert" {
+    let html = render_html("# Troy\n\n- [x] Record\n\n<script>alert(1)</script>")
+    assert html.contains("<h1>Troy</h1>")
+    assert html.contains("checkbox")
+    assert !html.contains("<script>")
+    assert render_html("").is_empty()
+}
+
+test "headings, reading time and counts ignore destinations and images" {
+    let page = analyze_utf16("# *Troy* and [Abed](greendale.md)\n\n![Campus at dusk](greendale.svg)")
+    assert page.headings[0].label == "Troy and Abed"
+    assert page.words == 3
+    assert statistics(0) == "0 words    ·    0 min read"
+    assert statistics(1) == "1 word    ·    1 min read"
+    assert statistics(220) == "220 words    ·    1 min read"
+    assert statistics(221) == "221 words    ·    2 min read"
+    assert normalize_heading_label("  Study   Group  ") == "Study Group"
+    assert normalize_heading_label("   ") == "Untitled"
+}
+
+test "utf16 inline marks account for emoji surrogate pairs before delimiters" {
+    let page = analyze_utf16("🎥 **Abed**")
+    assert page.marks.len() == 1
+    assert page.marks[0].start == 3
+    assert page.marks[0].length == 8
+    assert page.marks[0].rgb == Ink.Emphasis.color() && !page.marks[0].bold
+}
+
+test "zoom, external urls, untitled names, disambiguation and safe image paths" {
+    assert clamp_zoom(50) == 80 && clamp_zoom(200) == 160 && clamp_zoom(120) == 120
+    assert step_zoom(100, 10) == 110 && step_zoom(160, 10) == 160 && step_zoom(130, 0) == 100
+    assert is_external_url("https://greendale.edu") && is_external_url("mailto:troy@greendale.edu")
+    assert !is_external_url("javascript:alert(1)") && !is_external_url("file:///etc/passwd")
+    assert untitled_name(1, true) == "Untitled.md" && untitled_name(3, true) == "Untitled 3.md"
+    assert untitled_name(1, false) == "Untitled" && untitled_name(2, false) == "Untitled 2"
+    let paths: Vec<str> = ["/a/x/notes.md", "/b/x/notes.md", "/c/other.md"]
+    assert disambiguate_name(paths[0], "notes.md") { s => paths[1].ends_with(s) || paths[2].ends_with(s) } == "a/x/notes.md"
+    assert disambiguate_name(paths[1], "notes.md") { s => paths[0].ends_with(s) || paths[2].ends_with(s) } == "b/x/notes.md"
+    assert disambiguate_name(paths[2], "other.md") { s => paths[0].ends_with(s) || paths[1].ends_with(s) } == "other.md"
+    assert safe_image_path("images/greendale.svg") == .Some("images/greendale.svg")
+    assert safe_image_path("https://greendale.edu/flag.png").is_none()
+    assert safe_image_path("../secret.png").is_none()
+    assert safe_image_path("/etc/passwd.png").is_none()
+    assert safe_image_path("notes.txt").is_none()
+}

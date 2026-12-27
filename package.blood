@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "bloodletter.main"
     deps: [
-        Dep { name: "md", source: .Blood }
+        Dep { name: "core" }
         Dep { name: "viewstate", allow_ffi: true }
     ]
     ffi: Ffi {

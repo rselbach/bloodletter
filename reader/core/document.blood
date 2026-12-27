@@ -1,0 +1,88 @@
+namespace core
+
+pub const ZOOM_MIN: i32 = 80
+pub const ZOOM_MAX: i32 = 160
+pub const ZOOM_STEP: i32 = 10
+pub const ZOOM_DEFAULT: i32 = 100
+
+pub fn clamp_zoom(zoom: i32) -> i32 {
+    std.num.clamp(zoom, ZOOM_MIN, ZOOM_MAX)
+}
+
+pub fn step_zoom(current: i32, delta: i32) -> i32 {
+    if delta == 0 { ZOOM_DEFAULT } else { clamp_zoom(current + delta) }
+}
+
+pub fn is_external_url(url: str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")
+}
+
+pub fn read_document(path: str) -> Option<str> needs { std.sys.Fs } {
+    let info = std.sys.Fs.stat(path) ?? { return .None }
+    if info.kind != .File { return .None }
+    let text = std.sys.Fs.read_text(path) ?? { return .None }
+    if text.contains("\0") { return .None }
+    .Some(move text)
+}
+
+pub fn changed_on_disk(path: str, saved: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    let current = std.sys.Fs.read_text(path) ?? { return true }
+    current != saved
+}
+
+pub fn save_atomic(path: str, text: str) -> bool needs { std.os.Libc } {
+    std.os.save_atomic(path, text) catch { std.os.Errno { .. } => { return false } }
+    true
+}
+
+pub fn untitled_name(draft: u64, with_ext: bool) -> str {
+    let suffix = if with_ext { ".md" } else { "" }
+    if draft > 1 { "Untitled ${draft}$suffix" } else { "Untitled$suffix" }
+}
+
+// Include just enough of the parent path to distinguish equal filenames.
+pub fn disambiguate_name(path: str, title: str, duplicate: |str| -> bool) -> str {
+    let name = title.clone()
+    if path.is_empty() { return move name }
+    let parent = std.path.parent(path) ?? ""
+    while !parent.is_empty() {
+        if !duplicate("/$name") { break }
+        let folder = std.path.file_name(parent) ?? { return path.clone() }
+        name = "$folder/$name"
+        parent = std.path.parent(parent) ?? ""
+    }
+    move name
+}
+
+// Decode before checking path components. Never allow a URL, an absolute
+// path, a parent traversal, or a symlink to select a file outside the article.
+pub fn safe_image_path(dest: str) -> Option<str> {
+    let path = ""
+    std.url.decode_segment(dest, mut path) catch { std.Malformed { .. } => { return .None } }
+    if path.contains(":") || path.contains("\0") || path.contains("\\") { return .None }
+    for part in path.split("/") {
+        if part.is_empty() || part == ".." { return .None }
+    }
+    let ext = std.text.ascii_lower_str(std.path.extension(path) ?? "")
+    if !(ext is "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") { return .None }
+    .Some(move path)
+}
+
+pub fn read_local_image(folder: str, path: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Fs } {
+    let dir = std.os.DirFd.open_dir(folder) ?? { return .None }
+    let parts = path.split("/")
+    for i in 0..parts.len() - 1 {
+        let child = dir.open_dir_at_nofollow(parts[i]) ?? {
+            std.os.DirFd.close_quiet(move dir)
+            return .None
+        }
+        std.os.DirFd.close_quiet(move dir)
+        dir = move child
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(parts[parts.len() - 1], flags, 0) ?? { return .None }
+    defer std.os.close_quiet(move fd)
+    .Some(std.sys.Fs.read_regular_bounded_fd(fd, 16_777_216) ?? { return .None })
+}

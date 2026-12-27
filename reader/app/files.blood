@@ -23,14 +23,6 @@ fn Reader.cancel(mut a: Reader) {
     a.save_requested = false
 }
 
-fn read_document(path: str) -> Option<str> needs { std.sys.Fs } {
-    let info = std.sys.Fs.stat(path) ?? { return .None }
-    if info.kind != .File { return .None }
-    let text = std.sys.Fs.read_text(path) ?? { return .None }
-    if text.contains("\0") { return .None }
-    .Some(move text)
-}
-
 // A Save As destination becomes the document's identity only after a
 // successful write. Preserve the pending close or quit through confirmation.
 fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
@@ -46,7 +38,7 @@ fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHo
                 return
             }
         } else {
-            let disk = read_document(path) ?? {
+            let disk = core.read_document(path) ?? {
                 a.prompt = if std.sys.Fs.exists(path) ?? true { .Failed } else { .Conflict }
                 return
             }
@@ -56,9 +48,7 @@ fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHo
             }
         }
     }
-    std.os.save_atomic(path, a.tab().editor.doc.text()) catch {
-        std.os.Errno { .. } => { a.prompt = .Failed; return }
-    }
+    if !core.save_atomic(path, a.tab().editor.doc.text()) { a.prompt = .Failed; return }
     if a.tab().path != path {
         a.checkpoint(true)
         a.tabs[a.index].pending = viewstate.Pending {}
@@ -74,7 +64,7 @@ fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHo
 fn open_document(mut tabs: Vec<Tab>, name: str) -> Option<u64> needs { std.sys.Fs } {
     let path = std.sys.Fs.resolve(name) ?? { return .None }
     if open_index(tabs, path) is .Some(i) { return .Some(i) }
-    let text = read_document(path)?
+    let text = core.read_document(path)?
     tabs.push(Tab.document(path, text))
     .Some(tabs.len() - 1)
 }

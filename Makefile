@@ -1,12 +1,12 @@
 ifeq ($(shell uname -s),Linux)
 .PHONY: app test reader-deps
 app: reader-deps
-	cd reader && blood build reader.main -o ../bloodletter
+	cd reader && blood pkg fetch && blood build reader.main -o ../bloodletter
 
 test: reader-deps
 	blood pkg fetch
 	blood test
-	cd reader && blood test app/
+	cd reader && blood pkg fetch && blood test core/ && blood test app/
 
 PREFIX ?= $(HOME)/.local
 archive := bloodletter-linux-$(shell uname -m)

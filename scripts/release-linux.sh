@@ -23,7 +23,9 @@ export BLOOD_CPU=generic
 make reader-deps
 (
   cd reader
+  blood pkg fetch
   blood check
+  blood test core/
   blood test app/
 )
 make dist

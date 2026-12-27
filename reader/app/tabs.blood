@@ -12,26 +12,18 @@ fn Tab.document(path: str, text: str, draft: u64 = 0) -> Tab {
 
 fn Tab.title(t: Tab) -> str {
     if !t.path.is_empty() { return std.path.file_name(t.path) ?? t.path.clone() }
-    if t.draft > 1 { "Untitled ${t.draft}" } else { "Untitled" }
+    core.untitled_name(t.draft, false)
 }
 
 // Include just enough of the parent path to distinguish equal filenames.
 fn Reader.tab_name(a: Reader, index: u64) -> str {
-    let name = a.tabs[index].title()
-    let path = a.tabs[index].path
-    if path.is_empty() || a.tabs.len() == 1 { return move name }
-    let parent = std.path.parent(path) ?? ""
-    while !parent.is_empty() {
-        let suffix = "/$name"
-        let duplicate = for i in 0..a.tabs.len() {
+    let title = a.tabs[index].title()
+    if a.tabs.len() == 1 { return move title }
+    core.disambiguate_name(a.tabs[index].path, title) { suffix =>
+        for i in 0..a.tabs.len() {
             if i != index && a.tabs[i].path.ends_with(suffix) { break true }
         } else { false }
-        if !duplicate { break }
-        let folder = std.path.file_name(parent) ?? { return path.clone() }
-        name = "$folder/$name"
-        parent = std.path.parent(parent) ?? ""
     }
-    move name
 }
 
 fn open_index(tabs: Vec<Tab>, path: str) -> Option<u64> {

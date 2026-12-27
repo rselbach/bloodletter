@@ -59,11 +59,11 @@ fn Editor.resize(mut e: Editor, g: Grid, bounds: ui.Rect) {
 
 // Paint whole graphemes in the same face used by the caret and hit testing.
 // Only expand tabs after slicing the original, unwrapped source.
-priv fn draw_line(text: str, row: Row, ink: [Ink], g: Grid, mut v: ui.View<Msg>) {
+priv fn draw_line(text: str, row: Row, ink: [core.Ink], g: Grid, mut v: ui.View<Msg>) {
     v.row("line", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: g.left } }) { mut v =>
         let pos = row.start
         while pos < row.end {
-            let tone = if pos < ink.len() { ink[pos] } else { Ink.Plain }
+            let tone = if pos < ink.len() { ink[pos] } else { core.Ink.Plain }
             let start = pos
             pos = ui.next_utf8_cluster(text, pos, row.end)
             while pos < row.end && (pos >= ink.len() || ink[pos] == tone) {
@@ -76,7 +76,7 @@ priv fn draw_line(text: str, row: Row, ink: [Ink], g: Grid, mut v: ui.View<Msg>)
     }
 }
 
-fn draw_source(e: Editor, g: Grid, bounds: ui.Rect, focused: bool, ink: [Ink], mut v: ui.View<Msg>) {
+fn draw_source(e: Editor, g: Grid, bounds: ui.Rect, focused: bool, ink: [core.Ink], mut v: ui.View<Msg>) {
     let pad = ui.Insets { top: INSET }
     let background = v.style(ui.Style { bg: .Some(rgb(EDITOR_BG)) })
     let line_highlight = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
