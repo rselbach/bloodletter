@@ -1,7 +1,7 @@
 namespace reader
 
 enum Msg { Scroll(f32), Pan(u64, ui.DragEvent, f32), Section(bool), Size(i32), Open(str), Mode(viewstate.Mode), Outline, Jump(u64, u64),
-    Files, About, Sizing, Updates, New, OpenFile, Select(u64), CloseTab(u64), SaveAs, Save, Replace, CloseWindow, Window(WindowAction), Cancel, Discard }
+    Files, MenuFocus(ui.Id), About, Sizing, Updates, New, OpenFile, Select(u64), CloseTab(u64), SaveAs, Save, Replace, CloseWindow, Window(WindowAction), Cancel, Discard }
 
 struct Tab {
     editor: Editor
@@ -36,6 +36,7 @@ struct Reader {
     pointer_y: f32 = 0.0
     images_rev: u64 = std.u64.MAX
     prompt: Prompt = .None
+    menu_target: ui.Id = ui.Id.none()
     save_requested: bool = false
     destination: str = ""
     next: Next = .Stay
@@ -56,9 +57,14 @@ fn external(url: str) -> bool {
     url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")
 }
 
+fn window_id() -> ui.Id { ui.key("workspace").child("window") }
+
 fn draw(a: Reader, mut v: ui.View<Msg>) {
-    if !(a.prompt is .None) { confirmation(a, mut v); return }
-    v.col("window", ui.Box { h: .Fill }) { mut v => content(a, mut v) }
+    if !(a.prompt is .None | .Files) { confirmation(a, mut v); return }
+    v.stack("workspace", ui.Box.fill()) { mut v =>
+        v.col("window", ui.Box.fill()) { mut v => content(a, mut v) }
+        if a.prompt is .Files { file_menu(a, mut v) }
+    }
 }
 
 fn content(a: Reader, mut v: ui.View<Msg>) {
@@ -185,7 +191,8 @@ fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.tabs[a.index].editor.dragging = false
             a.tabs[a.index].article.preview.dragging = false
         }
-        .Files => a.prompt = .Files
+        .Files => a.prompt = if a.prompt is .Files { .None } else { .Files }
+        .MenuFocus(id) => { a.menu_target = id; cmds.focus(id) }
         .About => a.prompt = .About
         .Sizing => { a.sizing = !a.sizing; a.prompt = .None }
         .Updates => a.prompt = .Updates

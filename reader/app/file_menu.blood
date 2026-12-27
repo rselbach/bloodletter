@@ -1,0 +1,102 @@
+namespace reader
+
+priv const MENU_ROW: f32 = 31.0
+priv const MENU_INSET: f32 = 6.0
+priv const MENU_DIVIDER: f32 = 9.0
+
+fn file_menu_id() -> ui.Id { ui.key("workspace").child("files").child("anchor").child("items") }
+
+fn reveal_file_item(mut a: Reader, mut scene: ui.Scene<Msg>) {
+    // A clipped row cannot receive keyboard focus until it scrolls into view.
+    let target = if a.menu_target.is_none() { scene.focused() } else { a.menu_target }
+    a.menu_target = ui.Id.none()
+    let .Some(panel) = scene.rect_of(file_menu_id()) else { return }
+    let .Some(row) = scene.rect_of(target) else { return }
+    if row.y < panel.y + MENU_INSET { scroll_by(mut a, mut scene, panel, row.y - panel.y - MENU_INSET) }
+    else if row.bottom() > panel.bottom() - MENU_INSET {
+        scroll_by(mut a, mut scene, panel, row.bottom() - panel.bottom() + MENU_INSET)
+    }
+}
+
+priv struct FileItem {
+    label: str
+    shortcut: str = ""
+    command: Msg
+    separator: bool = false
+}
+
+priv fn file_items(a: Reader, compact: bool) -> Vec<FileItem> {
+    let items: Vec<FileItem> = [
+        FileItem { label: "New Tab", shortcut: "Ctrl+T", command: .New },
+        FileItem { label: "New Window", shortcut: "Ctrl+Shift+N", command: .Window(.New) }
+    ]
+    if a.tabs.len() > 1 { items.push(FileItem { label: "Detach Tab", shortcut: "Ctrl+Shift+D", command: .Window(.Detach) }) }
+    if a.multiple { items.push(FileItem { label: "Merge Windows", shortcut: "Ctrl+Shift+M", command: .Window(.Merge) }) }
+    items.push(FileItem { label: "Open…", shortcut: "Ctrl+O", command: .OpenFile, separator: true })
+    items.push(FileItem { label: "Save", shortcut: "Ctrl+S", command: .Save })
+    items.push(FileItem { label: "Save As…", shortcut: "Ctrl+Shift+S", command: .SaveAs })
+    if compact { items.push(FileItem { label: "Text Size", command: .Sizing }) }
+    items.push(FileItem { label: "About Blood Letter", command: .About, separator: true })
+    items.push(FileItem { label: "Check for Updates…", command: .Window(.Check) })
+    move items
+}
+
+fn file_menu(a: Reader, mut v: ui.View<Msg>) {
+    let items = file_items(a, v.width() < 370.0)
+    let top = BAR + (if a.tabs.len() > 1 { TAB_HEIGHT } else { 0.0 })
+    let left = toolbar_margin(v.width())
+    let width = std.num.clamp(v.width() - left * 2.0, 1.0, 242.0)
+    let full = items.len().to_f32() * MENU_ROW + 2.0 * MENU_INSET
+    for item in items { if item.separator { full += MENU_DIVIDER } }
+    let height = std.num.clamp(v.height() - top - 5.0, 1.0, full)
+    let overlay = v.style(ui.Style { overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style {
+        bg: .Some(rgb(BAR_BG)), border: .Some(rgb(0x48484c)), border_w: 1.0, radius: 9.0
+        shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.36
+    })
+    v.stack("files", ui.Box { h: .Fill, style: overlay }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Cancel)
+        file_keys(mut v)
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Cancel)
+        v.decorative()
+        v.col("anchor", ui.Box { h: .Fill, pad: ui.Insets { top, left } }) { mut v =>
+            let pad = ui.Insets.all(MENU_INSET - 1.0)
+            v.scroll("items", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, style: panel }) { mut v =>
+                menu_rows(items, width, mut v)
+            }
+        }
+    }
+}
+
+priv fn menu_rows(items: Vec<FileItem>, width: f32, mut v: ui.View<Msg>) {
+    let id = v.scope_id()
+    let label = v.style(ui.Style { font: font(ui.FACE_MEDIUM, 13.0), color: .Some(rgb(FOREGROUND)) })
+    let shortcut = v.style(ui.Style { font: font(ui.FACE_REGULAR, 12.0), color: .Some(rgb(SECONDARY)) })
+    let row = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0x404046)), pressed_bg: .Some(rgb(ACTIVE_BG)), radius: 5.0
+    })
+    let line = v.style(ui.Style { bg: .Some(rgb(0x45454a)) })
+    let n = items.len()
+    v.key(.Down, ui.Mods {}, .MenuFocus(id.child(items[0].label)))
+    v.key(.Up, ui.Mods {}, .MenuFocus(id.child(items[n - 1].label)))
+    for i in 0..n {
+        let item = items[i]
+        if item.separator {
+            v.col_ix(i, ui.Box { h: .Fixed(MENU_DIVIDER), justify: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+            }
+        }
+        v.row(item.label, ui.Box { h: .Fixed(MENU_ROW), pad: ui.Insets.xy(10.0, 0.0), align: .Center, style: row }) { mut v =>
+            v.text("label", item.label, label)
+            if width >= 220.0 && !item.shortcut.is_empty() {
+                v.spacer("gap", .Fill, .Fill)
+                v.text("shortcut", item.shortcut, shortcut)
+            }
+        }
+        v.on_click(item.command.clone())
+        v.describe_click_label(item.label)
+        v.on_key(.Down, ui.Mods {}, .MenuFocus(id.child(items[(i + 1) % n].label)))
+        v.on_key(.Up, ui.Mods {}, .MenuFocus(id.child(items[(i + n - 1) % n].label)))
+    }
+}

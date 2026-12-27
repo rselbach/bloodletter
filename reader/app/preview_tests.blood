@@ -77,8 +77,8 @@ test "the text size control changes and resets zoom, About exposes version and l
         let a = Reader { tabs: [Tab.document("Film.md", "Abed")], pictures: Map.new() }
         let w = ui.Scene.open<Msg>(256, 960.0, 480.0)
         let win = ui.Window.headless(.Light)
-        let tools = ui.key("window").child("tools")
-        let size = ui.key("window").child("size")
+        let tools = window_id().child("tools")
+        let size = window_id().child("size")
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Activate(tools.child("Aa")), draw, on)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
@@ -92,7 +92,7 @@ test "the text size control changes and resets zoom, About exposes version and l
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Activate(tools.child("File")), draw, on)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
-        w.input_with(mut a, .Activate(ui.key("files").child("About Blood Letter")), draw, on)
+        w.input_with(mut a, .Activate(file_menu_id().child("About Blood Letter")), draw, on)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         assert a.prompt is .About && w.rect_of(ui.key("about").child("version")).is_some()
         w.input_with(mut a, .Activate(ui.key("about").child("links").child("Release Notes")), draw, on)
@@ -103,7 +103,7 @@ test "the text size control changes and resets zoom, About exposes version and l
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Activate(tools.child("File")), draw, on)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
-        w.input_with(mut a, .Activate(ui.key("files").child("items").child("Text Size")), draw, on)
+        w.input_with(mut a, .Activate(file_menu_id().child("Text Size")), draw, on)
         assert a.sizing && a.prompt is .None
     }
 }
@@ -151,7 +151,7 @@ test "toolbar controls fit without moving the document or losing the unsaved ind
     a.tabs[0].editor.insert("Greendale")
     let w = ui.Scene.open<Msg>(256, 960.0, 400.0)
     let win = ui.Window.headless(.Dark)
-    let tools = ui.key("window").child("tools")
+    let tools = window_id().child("tools")
     for width in [320.0f32, 370.0, 430.0, 431.0, 566.0, 640.0, 960.0] {
         w.input_with(mut a, .Resize { width, height: 400.0 }, draw, on)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
@@ -175,7 +175,7 @@ test "toolbar icons activate the whole control and Outline stays independent of 
         let a = Reader { tabs: [Tab.document("Film.md", "# Greendale")], pictures: Map.new() }
         let w = ui.Scene.open<Msg>(256, 720.0, 400.0)
         let win = ui.Window.headless(.Dark)
-        let tools = ui.key("window").child("tools")
+        let tools = window_id().child("tools")
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         assert w.rect_of(tools.child("Save")).is_none()
         for icon in [tools.child("Outline").child("icon"), tools.child("Split").child("content").child("icon")] {
@@ -191,5 +191,36 @@ test "toolbar icons activate the whole control and Outline stays independent of 
         assert w.rect_of(tools.child("Split").child("line")).is_some()
         assert w.a11y.speak(tools.child("Split")).contains("checked")
         assert w.a11y.speak(tools.child("Outline")).contains("expanded")
+    }
+}
+
+test "File drops below the toolbar without shifting the document or passing clicks through" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "# Greendale"), Tab.document("Troy.md", "")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 760.0, 450.0)
+        let win = ui.Window.headless(.Dark)
+        let file = window_id().child("tools").child("File")
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let button = w.rect_of(file) ?? { assert false; return }
+        let page = w.rect_of(page_id()) ?? { assert false; return }
+        for outside in [true, false] {
+            for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+                route(mut a, mut win, mut w, pointer(kind, button.x + 8.0, button.y + 8.0))
+            }
+            let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+            let menu = file_menu_id()
+            let panel = w.rect_of(menu) ?? { assert false; return }
+            assert panel.x == button.x && panel.y == TAB_HEIGHT + BAR && panel.bottom() < page.bottom()
+            assert w.rect_of(page_id()) == .Some(page)
+            assert w.rect_of(menu.child("Detach Tab")).is_some() && w.rect_of(menu.child("Merge Windows")).is_none()
+            let target = if outside { window_id().child("tools").child("Edit") } else { menu.child("About Blood Letter") }
+            let r = w.rect_of(target) ?? { assert false; return }
+            for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+                route(mut a, mut win, mut w, pointer(kind, r.x + 9.0, r.y + 9.0))
+            }
+            let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+            assert a.tab().mode == .Read && w.rect_of(menu).is_none()
+            if outside { assert a.prompt is .None } else { assert a.prompt is .About }
+        }
     }
 }

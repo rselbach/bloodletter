@@ -180,7 +180,7 @@ fn Reader.tab_drag(mut a: Reader, scene: ui.Scene<Msg>, ev: ui.engine.HostEvent)
     if ev.kind == ui.engine.EV_DOWN {
         a.dragged_tab = .None
         if a.pointer_y >= TAB_HEIGHT || !(ui.engine.button_from_mods(ev.mods) is .Left) { return }
-        let strip = ui.key("window").child("tabs")
+        let strip = window_id().child("tabs")
         for i in 0..a.tabs.len() {
             if scene.rect_of(strip.index(i).child("select")) is .Some(r) && r.contains(a.pointer_x, a.pointer_y) {
                 a.dragged_tab = .Some(i)

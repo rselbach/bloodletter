@@ -5,7 +5,7 @@ namespace reader
 @derive(Copy)
 enum Follow { Page, Top, Caret, Chosen(u64) }
 
-fn body_id() -> ui.Id { ui.key("window").child("body") }
+fn body_id() -> ui.Id { window_id().child("body") }
 fn page_id() -> ui.Id { body_id().child("panes").child("page") }
 
 fn draw_outline(a: Reader, width: f32, mut v: ui.View<Msg>) {
@@ -53,7 +53,7 @@ fn section_delta(scene: ui.Scene<Msg>, headings: Vec<Heading>, next: bool) -> f3
     delta
 }
 
-priv fn scroll_by(mut a: Reader, mut scene: ui.Scene<Msg>, bounds: ui.Rect, dy: f32) {
+fn scroll_by(mut a: Reader, mut scene: ui.Scene<Msg>, bounds: ui.Rect, dy: f32) {
     if dy == 0.0 { return }
     let wheel = ui.Input.Wheel { x: bounds.x + bounds.w * 0.5, y: bounds.y + bounds.h * 0.5, dy }
     scene.input_with(mut a, wheel, draw, on)

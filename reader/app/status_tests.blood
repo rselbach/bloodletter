@@ -40,7 +40,7 @@ test "the status bar follows unsaved edits, undo and the selected tab" {
         a.resize_source(win, w)
         a.tabs[0].editor.insert("Greendale College")
         assert a.refresh_content(mut win, ".") && a.tab().article.words == 2
-        let bar = ui.key("window").child("status")
+        let bar = window_id().child("status")
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         let pos = w.rect_of(bar.child("position")) ?? { assert false; return }
         let stats = w.rect_of(bar.child("statistics")) ?? { assert false; return }

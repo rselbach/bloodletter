@@ -6,7 +6,7 @@ test "dragging a tab outside moves its unsaved history and merging returns it to
         f.a.tabs[1].editor.insert("Troy")
         f.a.tabs[1].mode = .Split
         let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
-        let label = ui.key("window").child("tabs").index(1).child("select")
+        let label = window_id().child("tabs").index(1).child("select")
         let .Some(rect) = f.scene.rect_of(label) else { assert false; return }
         route(mut f.a, mut f.win, mut f.scene, ui.engine.HostEvent {
             kind: ui.engine.EV_DOWN, a: (rect.x + 4.0).to_i32() * 16, b: 320, mods: 0, t_ns: 1 })

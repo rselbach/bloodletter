@@ -64,6 +64,10 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
         a.tabs[a.index].editor.preedit = ""
         scene.invalidate()
     }
+    if ev.kind == ui.engine.EV_BLUR && a.prompt is .Files {
+        a.prompt = .None
+        scene.invalidate()
+    }
     if ev.kind == ui.engine.EV_QUIT {
         // Blood emits the same event for Ctrl+Q and the window manager's
         // close button on both Linux backends.
@@ -126,6 +130,9 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
     let mode = a.tab().mode
     let zoom = a.tab().zoom
     let _ = win.route_event_with(ev, mut scene, mut a, draw, on)
+    if a.prompt is .Files && ev.kind == ui.engine.EV_KEY {
+        reveal_file_item(mut a, mut scene)
+    }
     if a.tab().mode != .Read && (outline != a.tab().outline || mode != a.tab().mode || zoom != a.tab().zoom || ev.kind == ui.engine.EV_RESIZE) {
         a.resize_source(win, scene)
         scene.invalidate()

@@ -95,7 +95,7 @@ test "overflow keeps the selected tab visible and closing a neighbor preserves f
         let w = ui.Scene.open<Msg>(128, 410.0, 500.0)
         let a = Reader { tabs: [Tab.document("Troy.md", ""), Tab.document("Abed.md", ""),
             Tab.document("Annie.md", ""), Tab.document("Shirley.md", "")], pictures: Map.new() }
-        let strip = ui.key("window").child("tabs")
+        let strip = window_id().child("tabs")
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Activate(strip.child("prev")), draw, on)
         a.advance(mut win, mut w)

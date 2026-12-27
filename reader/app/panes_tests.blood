@@ -12,7 +12,7 @@ test "split panes follow the window and match the pointer regions on either side
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         assert w.rect_of(panes.child("source")) == .Some(bounds.source)
         assert w.rect_of(panes.child("page")) == .Some(bounds.page)
-        let bar = ui.key("window").child("status")
+        let bar = window_id().child("status")
         let status = w.rect_of(bar) ?? { assert false; return }
         assert status == ui.Rect.new(0.0, 741.0 - STATUS_HEIGHT, width, STATUS_HEIGHT)
         assert bounds.page.right() == width && bounds.page.bottom() == status.y
@@ -199,5 +199,50 @@ test "a new digit widens the gutter and keeps Split clicks aligned through undo"
         assert a.tab().editor.selection.caret == 3
         route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 'z', 0, 1))
         assert a.grid.left == before && !a.tab().editor.dirty()
+    }
+}
+
+test "File menu scrolls to keyboard focus and Enter invokes the highlighted action" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("Film.md", "# Abed")], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 320.0, 260.0)
+        let win = ui.Window.headless(.Dark)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let file = window_id().child("tools").child("File")
+        w.input_with(mut a, .Activate(file), draw, on)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let menu = file_menu_id()
+        let panel = w.rect_of(menu) ?? { assert false; return }
+        assert panel.y == BAR && panel.bottom() <= 260.0 && panel.right() <= 320.0
+        let up = event(ui.engine.EV_KEY, ui.engine.HOST_KEY_UP, 0, 0)
+        route(mut a, mut win, mut w, up)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.focused() == menu.child("Check for Updates…")
+        assert w.rect_of(w.focused()) is .Some(r) && r.bottom() <= panel.bottom()
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_DOWN, 0, 0))
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.focused() == menu.child("New Tab") && w.scroll_of(menu) == 0.0
+        route(mut a, mut win, mut w, event(ui.engine.EV_KEY, ui.engine.HOST_KEY_ENTER, 0, 0))
+        assert a.next is .New && a.prompt is .None
+    }
+}
+
+test "File menu dismisses on Escape or blur and accepts file shortcuts without editing" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("", "Abed", 1)], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 760.0, 410.0)
+        let win = ui.Window.headless(.Dark)
+        a.tabs[0].outline = true
+        let file = window_id().child("tools").child("File")
+        for ev in [event(ui.engine.EV_KEY, 27, 0, 0), event(ui.engine.EV_BLUR, 0, 0, 0), event(ui.engine.EV_KEY, 's', 0, 1)] {
+            let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+            w.input_with(mut a, .Activate(file), draw, on)
+            let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+            assert a.prompt is .Files
+            route(mut a, mut win, mut w, event(ui.engine.EV_KEY, 'x', 0, 0))
+            route(mut a, mut win, mut w, ev)
+            assert a.prompt is .None && a.tab().outline && a.tab().editor.doc.text() == "Abed"
+        }
+        assert a.save_requested
     }
 }

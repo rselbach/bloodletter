@@ -45,22 +45,24 @@ priv fn mode_button(mut v: ui.View<Msg>, mode: viewstate.Mode, active: bool, wid
     v.describe_click_label(label)
 }
 
-priv fn file_button(mut v: ui.View<Msg>, wide: bool, compact: bool) {
-    let style = v.style(tool_style())
+priv fn file_button(mut v: ui.View<Msg>, wide: bool, compact: bool, expanded: bool) {
+    let style = v.style(if expanded { ui.Style { bg: .Some(rgb(ACTIVE_BG)), ..tool_style() } } else { tool_style() })
+    let ink = rgb(if expanded { REDLINE } else { TOOL_INK })
     let width = if wide { 80.0 } else if compact { 40.0 } else { 50.0 }
     v.row("File", ui.Box {
         w: .Fixed(width), h: .Fixed(32.0), gap: if compact { 3.0 } else { 7.0 }
         align: .Center, justify: .Center, style
     }) { mut v =>
         if wide { v.canvas_static("pen", ui.Size { w: 22.0, h: 22.0 }) { mut c => pen_icon(mut c) } }
-        v.text("label", "File", v.style(ui.Style { font: font(ui.FACE_MEDIUM, 13.0), color: .Some(rgb(TOOL_INK)) }))
+        v.text("label", "File", v.style(ui.Style { font: font(ui.FACE_MEDIUM, 13.0), color: .Some(ink) }))
         v.canvas_static("chevron", ui.Size { w: 10.0, h: 10.0 }) { mut c =>
-            let st = stroke(rgb(SECONDARY))
+            let st = stroke(ink)
             c.line(pt(2.0, 4.0), pt(5.0, 7.0), st)
             c.line(pt(5.0, 7.0), pt(8.0, 4.0), st)
         }
     }
     v.on_click(.Files)
+    v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
     v.describe_click_label("File")
 }
 
@@ -81,12 +83,16 @@ priv fn outline_button(mut v: ui.View<Msg>, active: bool, wide: bool) {
     v.describe_click_label("Outline")
 }
 
+fn toolbar_margin(width: f32) -> f32 {
+    if width >= 640.0 { 12.0 } else if width <= 430.0 { 5.0 } else { 8.0 }
+}
+
 fn toolbar(a: Reader, mut v: ui.View<Msg>) {
     let dirty = a.tab().editor.dirty()
     // Reserve room for Unsaved so the mode buttons stay put on the first edit.
     let wide = v.width() >= 640.0
     let compact = v.width() <= 430.0
-    let margin = if wide { 12.0 } else if compact { 5.0 } else { 8.0 }
+    let margin = toolbar_margin(v.width())
     let pad = ui.Insets { left: margin, right: margin }
     let style = v.style(ui.Style { bg: .Some(rgb(TOOL_BG)) })
     if a.sizing {
@@ -98,7 +104,7 @@ fn toolbar(a: Reader, mut v: ui.View<Msg>) {
         }
     } else {
         v.row("tools", ui.Box { h: .Fixed(BAR - 1.0), pad, align: .Center, style }) { mut v =>
-            file_button(mut v, wide, compact)
+            file_button(mut v, wide, compact, a.prompt is .Files)
             divider(mut v, "file-divider", if wide { 28.0 } else { 13.0 })
             let width = if wide { 78.0 } else if compact { 48.0 } else { 66.0 }
             for mode in [viewstate.Mode.Edit, .Split, .Read] {

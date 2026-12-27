@@ -27,17 +27,6 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     let background = v.style(ui.Style { bg: .Some(rgb(EDITOR_BG)) })
     let ink = v.style(ui.Style { font: font(17, 22.0), color: .Some(rgb(FOREGROUND)), text_align: .Some(.Center) })
     v.key(.Escape, ui.Mods {}, .Cancel)
-    if prompt is .Files {
-        file_keys(mut v)
-        let short = v.height() < 420.0
-        let menu = if short { v.open_scroll("files", ui.Box { h: .Fill, style: background }) }
-            else { v.open_col("files", ui.Box { h: .Fill, gap: 8.0, align: .Center, justify: .Center, style: background }) }
-        defer v.end(move menu)
-        if short {
-            v.col("items", ui.Box { align: .Center, gap: 6.0, pad: ui.Insets.xy(0.0, 8.0) }) { mut v => file_items(a, mut v) }
-        } else { file_items(a, mut v) }
-        return
-    }
     if prompt is .About {
         v.col("about", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
             v.text_box("version", release_label(VERSION, BUILD), .Fill, .Hug, ink)
@@ -101,18 +90,4 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
         }
     }
     if prompt is .Close { v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save) }
-}
-
-priv fn file_items(a: Reader, mut v: ui.View<Msg>) {
-    action(mut v, "New Tab", 160.0, false, .New)
-    action(mut v, "New Window", 160.0, false, .Window(.New))
-    if a.tabs.len() > 1 { action(mut v, "Detach Tab", 160.0, false, .Window(.Detach)) }
-    if a.multiple { action(mut v, "Merge Windows", 160.0, false, .Window(.Merge)) }
-    action(mut v, "Open…", 160.0, false, .OpenFile)
-    action(mut v, "Save", 160.0, false, .Save)
-    action(mut v, "Save As…", 160.0, false, .SaveAs)
-    if v.width() < 370.0 { action(mut v, "Text Size", 160.0, false, .Sizing) }
-    action(mut v, "About Blood Letter", 160.0, false, .About)
-    action(mut v, "Check for Updates…", 160.0, false, .Window(.Check))
-    action(mut v, "Cancel", 160.0, false, .Cancel)
 }

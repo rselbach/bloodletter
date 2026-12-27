@@ -47,7 +47,7 @@ test "update controls open from File and restart goes through window review" {
         let f = Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], "")
         f.a.prompt = .Files
         let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
-        let check = ui.key("files").child("Check for Updates…")
+        let check = file_menu_id().child("Check for Updates…")
         f.scene.input_with(mut f.a, .Activate(check), draw, on)
         assert f.a.action is .Check
         f.a.action = .None
@@ -56,7 +56,7 @@ test "update controls open from File and restart goes through window review" {
         f.a.tabs[0].editor.insert("Abed")
         f.scene.invalidate()
         let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
-        let bar = ui.key("window").child("status")
+        let bar = window_id().child("status")
         let badge = f.scene.rect_of(bar.child("update")) ?? { assert false; return }
         let stats = f.scene.rect_of(bar.child("statistics")) ?? { assert false; return }
         assert badge.right() < stats.x
