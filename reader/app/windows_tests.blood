@@ -86,7 +86,7 @@ test "the close event handles single-window close and multi-window quit" {
             route(mut f.a, mut f.win, mut f.scene, close_ev)
             assert f.a.prompt is .Windows && !f.a.quit
             let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
-            let options = ui.key("confirm").child("options")
+            let options = confirm_options_id()
             f.scene.input_with(mut f.a, .Activate(options.child("Quit All")), draw, on)
             assert f.a.action is .Quit && f.a.prompt is .None
             f.a.action = .None

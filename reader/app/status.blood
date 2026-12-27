@@ -29,7 +29,10 @@ fn status_bar(t: Tab, update: updates.UpdateStatus, deferred: bool, manual: bool
     let pad = ui.Insets { left: INSET, right: INSET }
     v.row("status", ui.Box { h: .Fixed(STATUS_HEIGHT), align: .Center, pad, style: background }) { mut v =>
         if badge {
-            let link = v.style(ui.Style { font: face, color: .Some(rgb(ACCENT)) })
+            let link = v.style(ui.Style {
+                font: face, bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(CONTROL_BG))
+                pressed_bg: .Some(rgb(ACTIVE_BG)), radius: 5.0, color: .Some(rgb(ACCENT))
+            })
             v.button_box("update", label, .Fixed(if show_pos { side } else { format }), .Fill, link, .Updates)
         } else if room >= width + format + INSET {
             // Equal side widths keep the position centered as the counts change.

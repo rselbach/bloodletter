@@ -95,8 +95,9 @@ test "the text size control changes and resets zoom, About exposes version and l
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Activate(file_menu_id().child("About Blood Letter")), draw, on)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
-        assert a.prompt is .About && w.rect_of(ui.key("about").child("version")).is_some()
-        w.input_with(mut a, .Activate(ui.key("about").child("links").child("Release Notes")), draw, on)
+        let details = about_id().child("details")
+        assert a.prompt is .About && w.rect_of(details.child("version")).is_some()
+        w.input_with(mut a, .Activate(details.child("links").child("Release Notes")), draw, on)
         assert a.url == RELEASES
         w.input_with(mut a, .Key { key: .Escape }, draw, on)
         assert a.prompt is .None

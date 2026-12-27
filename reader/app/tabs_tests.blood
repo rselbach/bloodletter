@@ -67,7 +67,7 @@ test "cancelling a later quit prompt preserves previously discarded edits" {
         a.tabs[1].editor.insert("Troy")
         a.request_quit()
         assert a.prompt is .Close && a.index == 2
-        let discard = ui.key("confirm").child("options").child("Discard")
+        let discard = confirm_options_id().child("Discard")
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
         w.input_with(mut a, .Activate(discard), draw, on)
         a.advance(mut win, mut w)

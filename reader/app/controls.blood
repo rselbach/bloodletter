@@ -1,15 +1,5 @@
 namespace reader
 
-fn action(mut v: ui.View<Msg>, label: str, width: f32, active: bool, move msg: Msg) {
-    let style = v.style(ui.Style {
-        font: ui.Font { size_pt: 14.0, face: ui.FACE_MEDIUM, align: .Center }
-        bg: .Some(rgb(if active { ACCENT } else { CONTROL_BG }))
-        color: .Some(rgb(if active { EDITOR_BG } else { FOREGROUND }))
-        radius: 6.0
-    })
-    v.button_box(label, label, .Fixed(width), .Fixed(30.0), style, move msg)
-}
-
 fn file_keys(mut v: ui.View<Msg>) {
     let ctrl = ui.Mods { cmd: true }
     v.key(.Char { ch: 'n' }, ctrl, .New)
@@ -22,89 +12,329 @@ fn file_keys(mut v: ui.View<Msg>) {
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true, shift: true }, .SaveAs)
 }
 
+fn about_id() -> ui.Id { ui.key("workspace").child("about").child("center").child("card") }
+fn updates_id() -> ui.Id { ui.key("workspace").child("updates").child("center").child("card").child("details") }
+fn confirm_id() -> ui.Id { ui.key("workspace").child("confirm").child("center").child("card") }
+fn confirm_options_id() -> ui.Id { confirm_id().child("footer").child("options") }
+
+priv fn external_arrow(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.5, ink, caps: ui.CAP_ROUND }
+    c.line(pt(2.5, 11.5), pt(11.5, 2.5), st)
+    c.line(pt(4.5, 2.5), pt(11.5, 2.5), st)
+    c.line(pt(11.5, 2.5), pt(11.5, 9.5), st)
+}
+
+priv fn modal_scrim(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(5u8, 6u8, 10u8, 0.68))
+    })
+}
+
+priv fn modal_card_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(rgb(0xfcf9f1)), radius: 13.0, clip_children: true
+        shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.43
+    })
+}
+
+priv fn paper_button(mut v: ui.View<Msg>, label: str, width: f32, primary: bool, destructive: bool, move msg: Msg) {
+    let style = if primary {
+        v.style(ui.Style {
+            font: ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, align: .Center }
+            bg: .Some(rgb(0x312c29)), hover_bg: .Some(rgb(0xa13b2e)), pressed_bg: .Some(rgb(0x862f24))
+            color: .Some(rgb(0xfcf9f1)), radius: 7.0
+        })
+    } else if destructive {
+        v.style(ui.Style {
+            font: ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, align: .Center }
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0xf4e3de)), pressed_bg: .Some(rgb(0xebd2cb))
+            color: .Some(rgb(0xa13b2e)), radius: 7.0
+        })
+    } else {
+        v.style(ui.Style {
+            font: ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, align: .Center }
+            bg: .Some(rgb(0xefe7d9)), hover_bg: .Some(rgb(0xe5dac7)), pressed_bg: .Some(rgb(0xdaceb8))
+            color: .Some(rgb(0x312c29)), radius: 7.0
+        })
+    }
+    v.button_box(label, label, .Fixed(width), .Fixed(30.0), style, move msg)
+}
+
+priv fn paper_link_row(mut v: ui.View<Msg>, key: str, label: str, url: str) {
+    let rule = v.style(ui.Style { bg: .Some(rgb(0xded6c8)) })
+    v.rect("${key}-rule", ui.Box { h: .Fixed(1.0), style: rule })
+    let row_style = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(0xefe7d9)), pressed_bg: .Some(rgb(0xe5dac7)), radius: 5.0
+    })
+    let link_ink = rgb(0xa13b2e)
+    let text_style = v.style(ui.Style { font: font(ui.FACE_MEDIUM, 13.5), color: .Some(link_ink) })
+    v.row(label, ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(4.0, 0.0), align: .Center, style: row_style }) { mut v =>
+        v.text("label", label, text_style)
+        v.spacer("gap", .Fill, .Fill)
+        v.canvas_static("arrow", ui.Size { w: 14.0, h: 14.0 }) { mut c => external_arrow(mut c, link_ink) }
+    }
+    v.on_click(.Open(url.clone()))
+    v.describe_click_label(label)
+}
+
+priv fn specimen_imprint(a: Reader, card_w: f32, mut v: ui.View<Msg>) {
+    let narrow = card_w < 420.0
+    let imprint_w = card_w * (if narrow { 0.40 } else { 0.43 })
+    let icon_sz = if card_w < 350.0 { 58.0 } else if narrow { 74.0 } else { 94.0 }
+    let title_sz = if card_w < 350.0 { 19.0 } else if narrow { 22.0 } else { 25.0 }
+    let imprint_style = v.style(ui.Style {
+        bg: .Some(rgb(TOOL_BG)), border: .Some(rgb(0x48484c)), border_w: 1.0
+        radii: .Some(ui.CornerRadii { tl: 13.0, tr: 0.0, br: 0.0, bl: 13.0 })
+    })
+    let brand_style = v.style(ui.Style {
+        font: font(17, title_sz), color: .Some(rgb(0xfcf9f1)), text_align: .Some(.Center)
+    })
+    v.col("imprint", ui.Box {
+        w: .Fixed(imprint_w), h: .Fill, pad: ui.Insets.xy(14.0, 24.0)
+        gap: 14.0, align: .Center, justify: .Center, style: imprint_style
+    }) { mut v =>
+        if a.about_icon is .Some(id) {
+            let icon_wrap = v.style(ui.Style { radius: icon_sz * 0.22, corners: .Squircle, clip_children: true })
+            v.col("icon-frame", ui.Box { w: .Fixed(icon_sz), h: .Fixed(icon_sz), style: icon_wrap }) { mut v =>
+                v.image_styled("icon", ui.Size { w: icon_sz, h: icon_sz }, id, icon_wrap)
+            }
+        } else {
+            v.canvas_static("icon", ui.Size { w: 24.0, h: 24.0 }) { mut c => pen_icon(mut c) }
+        }
+        v.text("title", "Blood Letter", brand_style)
+    }
+}
+
+priv fn specimen_details_style(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(rgb(0xfcf9f1))
+        radii: .Some(ui.CornerRadii { tl: 0.0, tr: 13.0, br: 13.0, bl: 0.0 })
+    })
+}
+
+priv fn specimen_details_pad(narrow: bool) -> ui.Insets {
+    if narrow { ui.Insets { top: 18.0, right: 16.0, bottom: 16.0, left: 16.0 } }
+    else { ui.Insets { top: 24.0, right: 23.0, bottom: 19.0, left: 23.0 } }
+}
+
+// Split Specimen About modal floating over the dimmed document: dark studio
+// imprint on the left, warm paper release details and links on the right.
+fn about_dialog(a: Reader, mut v: ui.View<Msg>) {
+    let card_w = std.num.clamp(v.width() - 24.0, 280.0, 462.0)
+    let narrow = card_w < 420.0
+    let scrim = modal_scrim(mut v)
+    let card_style = modal_card_style(mut v)
+    let details_style = specimen_details_style(mut v)
+    let ver_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
+    let build_style = v.style(ui.Style { font: font(ui.FACE_REGULAR, 13.0), color: .Some(rgb(0x746559)) })
+    let desc_style = v.style(ui.Style { font: font(16, 15.0), color: .Some(rgb(0x312c29)) })
+
+    v.stack("about", ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Cancel)
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Cancel)
+        v.decorative()
+        v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
+            v.row("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
+                specimen_imprint(a, card_w, mut v)
+                v.col("details", ui.Box { w: .Fill, h: .Hug, pad: specimen_details_pad(narrow), style: details_style }) { mut v =>
+                    v.row("version", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        v.text("ver", "Version ${a.app_version.version}", ver_style)
+                        v.text("build", "(build ${a.app_version.build})", build_style)
+                    }
+                    v.spacer("desc-gap", .Fixed(1.0), .Fixed(4.0))
+                    v.text_box("description", "A Markdown reader and editor.", .Fill, .Hug, desc_style)
+                    v.spacer("links-gap", .Fixed(1.0), .Fixed(16.0))
+                    v.col("links", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        paper_link_row(mut v, "gh", "GitHub", "https://github.com/rselbach/bloodletter")
+                        paper_link_row(mut v, "rn", "Release Notes", RELEASES)
+                    }
+                    v.spacer("done-gap", .Fixed(1.0), .Fixed(14.0))
+                    v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+                        v.spacer("gap", .Fill, .Fill)
+                        paper_button(mut v, "Done", 74.0, true, false, .Cancel)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn update_heading(a: Reader) -> str {
+    match a.update {
+        .Idle | .Checking => "Checking for Updates"
+        .Current => "Up to Date"
+        .Downloading(_) => if a.version.is_empty() { "Downloading Update" } else { "Downloading ${a.version}" }
+        .Ready => if a.version.is_empty() { "Update Ready" } else { "Blood Letter ${a.version} Ready" }
+        .Manual => if a.version.is_empty() { "Update Available" } else { "Blood Letter ${a.version}" }
+        .Incompatible => "Newer macOS Needed"
+        .Failed | .InstallFailed => "Update Failed"
+        .RestartFailed => "Update Installed"
+    }
+}
+
+priv fn update_detail(a: Reader) -> str {
+    match a.update {
+        .Downloading(n) => if a.version.is_empty() { "Downloading update… $n%" }
+            else { "Downloading Blood Letter ${a.version}… $n%" }
+        .Ready => if a.version.is_empty() {
+            updates.status_detail(a.update, a.version, a.update_deferred)
+        } else if a.update_deferred {
+            "Blood Letter ${a.version} will install when you quit."
+        } else {
+            "Blood Letter ${a.version} is ready. Restart now or keep working until you quit."
+        }
+        .Manual => if a.version.is_empty() {
+            updates.status_detail(a.update, a.version, a.update_deferred)
+        } else {
+            "Blood Letter ${a.version} is available. ${updates.status_detail(a.update, a.version, a.update_deferred)}"
+        }
+        _ => updates.status_detail(a.update, a.version, a.update_deferred)
+    }
+}
+
+// Split Specimen Updates modal matching About: dark imprint on the left,
+// warm paper release status, progress bar, links, and actions on the right.
+fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
+    let card_w = std.num.clamp(v.width() - 24.0, 280.0, 496.0)
+    let narrow = card_w < 430.0
+    let scrim = modal_scrim(mut v)
+    let card_style = modal_card_style(mut v)
+    let details_style = specimen_details_style(mut v)
+    let heading_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
+    let sub_style = v.style(ui.Style { font: font(ui.FACE_REGULAR, 12.5), color: .Some(rgb(0x746559)) })
+    let body_style = v.style(ui.Style { font: font(16, 14.5), color: .Some(rgb(0x312c29)) })
+    let notes_url = if !a.update_notes_url.is_empty() { a.update_notes_url.clone() }
+        else if !a.version.is_empty() { updates.notes_url(a.version) } else { "" }
+    let has_dmg = std.os.target() is .MacOs && !a.update_download_url.is_empty()
+    let has_notes_link = !notes_url.is_empty() && (a.update is .Manual | .InstallFailed | .Ready | .Downloading(_))
+    let show_download_row = has_dmg && (a.update is .Manual | .InstallFailed)
+    let close_label = if a.update is .Ready | .Downloading(_) { "Keep Working" } else { "Close" }
+
+    v.stack("updates", ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Cancel)
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Cancel)
+        v.decorative()
+        v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
+            v.row("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
+                specimen_imprint(a, card_w, mut v)
+                v.col("details", ui.Box { w: .Fill, h: .Hug, pad: specimen_details_pad(narrow), style: details_style }) { mut v =>
+                    v.text_box("heading", update_heading(a), .Fill, .Hug, heading_style)
+                    v.spacer("sub-gap", .Fixed(1.0), .Fixed(2.0))
+                    v.text_box("installed", a.app_version.label(), .Fill, .Hug, sub_style)
+                    v.spacer("msg-gap", .Fixed(1.0), .Fixed(10.0))
+                    v.text_box("message", update_detail(a), .Fill, .Hug, body_style)
+                    if a.update is .Downloading(pct) {
+                        v.spacer("bar-gap", .Fixed(1.0), .Fixed(12.0))
+                        let track_w = std.num.max(80.0, card_w * 0.57 - 46.0)
+                        let fill_w = track_w * std.num.clamp(pct.to_f32(), 0.0, 100.0) / 100.0
+                        let track = v.style(ui.Style { bg: .Some(rgb(0xe6dfd2)), radius: 3.0, clip_children: true })
+                        let fill = v.style(ui.Style { bg: .Some(rgb(0xcd5845)), radius: 3.0 })
+                        v.row("progress", ui.Box { w: .Fixed(track_w), h: .Fixed(6.0), style: track }) { mut v =>
+                            if fill_w > 0.0 { v.rect("fill", ui.Box { w: .Fixed(fill_w), h: .Fill, style: fill }) }
+                        }
+                    }
+                    if show_download_row || has_notes_link {
+                        v.spacer("links-gap", .Fixed(1.0), .Fixed(14.0))
+                        v.col("links", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                            if show_download_row {
+                                paper_link_row(mut v, "dmg", "Download DMG", a.update_download_url.clone())
+                            }
+                            if has_notes_link {
+                                let label = if (a.update is .Manual | .InstallFailed) && !has_dmg { "View Release" } else { "Release Notes" }
+                                paper_link_row(mut v, "notes", label, notes_url.clone())
+                            }
+                        }
+                    }
+                    v.spacer("act-gap", .Fixed(1.0), .Fixed(16.0))
+                    v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        v.spacer("gap", .Fill, .Fill)
+                        let close_w = if close_label == "Keep Working" { 104.0 } else { 70.0 }
+                        let close_primary = !(a.update is .Ready | .Failed)
+                        paper_button(mut v, close_label, close_w, close_primary, false, .Cancel)
+                        if a.update == .Ready {
+                            paper_button(mut v, "Restart & Update", 128.0, true, false, .Window(.Restart))
+                        }
+                        if a.update == .Failed {
+                            paper_button(mut v, "Try Again", 88.0, true, false, .Window(.Check))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn confirm_copy(a: Reader) -> (str, str, bool) {
+    match a.prompt {
+        .Close => ("Save changes to “${a.tab_name(a.index)}”?", "Your edits will be lost if you close without saving.", true)
+        .Conflict => ("File changed on disk", "The file changed or disappeared on disk. Replace it with your edits?", true)
+        .ReplaceFile => ("Replace existing file?", "A file already exists at that location. Replacing it will overwrite its contents.", true)
+        .Windows => ("Close this window or quit?", "Other Blood Letter windows are currently open.", true)
+        .OpenFailed => ("Couldn’t open some files", "Only UTF-8 text files can be opened in Blood Letter.", false)
+        .AlreadyOpen => ("File already open", "That document is already open in another tab or window.", false)
+        .Unavailable => (
+            "File chooser unavailable",
+            if std.os.target() is .MacOs { "Blood Letter couldn’t open the system file panel." }
+            else { "Check that the desktop portal service is running." },
+            false
+        )
+        .WindowFailed => ("Couldn’t open a new window", "The system declined to create another window.", false)
+        .Busy => ("Another window is busy", "Finish the open dialog in the other window first.", false)
+        .Waiting(_) | .Choose(_) => ("Waiting for file chooser…", "Select a file or cancel the system dialog to continue.", false)
+        .Reviewing => ("Review other windows", "Confirm unsaved changes in the remaining open windows.", false)
+        _ => ("Couldn’t save document", "Your edits are still open in this tab. Try Save As.", true)
+    }
+}
+
+// Editorial warm-paper confirmation sheet floating over the dimmed live document.
 fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     let prompt = a.prompt
-    let background = v.style(ui.Style { bg: .Some(rgb(EDITOR_BG)) })
-    let ink = v.style(ui.Style { font: font(17, 22.0), color: .Some(rgb(FOREGROUND)), text_align: .Some(.Center) })
-    v.key(.Escape, ui.Mods {}, .Cancel)
-    if prompt is .About {
-        v.col("about", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
-            v.text_box("version", a.app_version.label(), .Fill, .Hug, ink)
-            v.text_box("description", "A Markdown reader and editor.", .Fill, .Hug, ink)
-            v.row("links", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
-                action(mut v, "GitHub", 82.0, false, .Open("https://github.com/rselbach/bloodletter"))
-                action(mut v, "Release Notes", 122.0, false, .Open(RELEASES))
-            }
-            action(mut v, "Done", 82.0, true, .Cancel)
-        }
-        return
-    }
-    if prompt is .Updates {
-        let detail = match a.update {
-            .Downloading(n) => if a.version.is_empty() { "Downloading update… $n%" }
-                else { "Downloading Blood Letter ${a.version}… $n%" }
-            .Ready => if a.version.is_empty() {
-                updates.status_detail(a.update, a.version, a.update_deferred)
-            } else if a.update_deferred {
-                "Blood Letter ${a.version} will install when you quit."
-            } else {
-                "Blood Letter ${a.version} is ready. Restart now or keep working until you quit."
-            }
-            .Manual => if a.version.is_empty() {
-                updates.status_detail(a.update, a.version, a.update_deferred)
-            } else {
-                "Blood Letter ${a.version} is available. ${updates.status_detail(a.update, a.version, a.update_deferred)}"
-            }
-            _ => updates.status_detail(a.update, a.version, a.update_deferred)
-        }
-        let notes_url = if !a.update_notes_url.is_empty() { a.update_notes_url.clone() }
-            else if !a.version.is_empty() { updates.notes_url(a.version) } else { "" }
-        let has_dmg = std.os.target() is .MacOs && !a.update_download_url.is_empty()
-        v.col("updates", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
-            v.text_box("installed", a.app_version.label(), .Fill, .Hug, ink)
-            v.text_box("message", detail, .Fill, .Hug, ink)
-            if a.update is .Manual | .InstallFailed {
-                if has_dmg {
-                    action(mut v, "Download DMG", 170.0, a.update == .Manual, .Open(a.update_download_url.clone()))
+    let card_w = std.num.clamp(v.width() - 24.0, 280.0, 412.0)
+    let scrim = modal_scrim(mut v)
+    let card_style = modal_card_style(mut v)
+    let (title, detail, urgent) = confirm_copy(a)
+    let dismiss_outside = prompt is .OpenFailed | .AlreadyOpen | .Unavailable | .WindowFailed | .Busy | .Failed
+    let accent_bar = v.style(ui.Style { bg: .Some(rgb(if urgent { 0xcd5845 } else { 0x48484c })) })
+    let title_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
+    let detail_style = v.style(ui.Style { font: font(16, 14.5), color: .Some(rgb(0x5c5147)) })
+    let rule_style = v.style(ui.Style { bg: .Some(rgb(0xded6c8)) })
+    let footer_style = v.style(ui.Style { bg: .Some(rgb(0xf5f0e5)) })
+    let has_primary = prompt is .Windows | .Conflict | .ReplaceFile | .Close
+
+    v.stack("confirm", ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Cancel)
+        if prompt is .Close { v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save) }
+        v.rect("outside", ui.Box.fill())
+        if dismiss_outside { v.on_click(.Cancel) }
+        v.decorative()
+        v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
+            v.col("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
+                v.rect("bar", ui.Box { h: .Fixed(3.0), style: accent_bar })
+                v.col("body", ui.Box {
+                    w: .Fill, h: .Hug, pad: ui.Insets { top: 20.0, right: 24.0, bottom: 18.0, left: 24.0 }
+                    gap: 6.0
+                }) { mut v =>
+                    v.text_box("question", title, .Fill, .Hug, title_style)
+                    v.text_box("detail", detail, .Fill, .Hug, detail_style)
                 }
-                if !notes_url.is_empty() {
-                    action(mut v, if has_dmg { "Release Notes" } else { "View Release" }, 170.0, !has_dmg && a.update == .Manual, .Open(notes_url))
+                v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule_style })
+                v.col("footer", ui.Box {
+                    w: .Fill, h: .Hug, pad: ui.Insets { top: 13.0, right: 20.0, bottom: 13.0, left: 20.0 }
+                    style: footer_style
+                }) { mut v =>
+                    v.row("options", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                        if prompt is .Close { paper_button(mut v, "Discard", 76.0, false, true, .Discard) }
+                        if prompt is .Windows { paper_button(mut v, "Close Window", 112.0, false, false, .CloseWindow) }
+                        v.spacer("gap", .Fill, .Fill)
+                        paper_button(mut v, "Cancel", 74.0, !has_primary, false, .Cancel)
+                        if prompt is .Windows { paper_button(mut v, "Quit All", 80.0, true, false, .Window(.Quit)) }
+                        if prompt is .Conflict | .ReplaceFile { paper_button(mut v, "Replace", 80.0, true, false, .Replace) }
+                        if prompt is .Close { paper_button(mut v, "Save", 68.0, true, false, .Save) }
+                    }
                 }
-            } else if a.update is .Ready | .Downloading(_) && !notes_url.is_empty() {
-                action(mut v, "Release Notes", 170.0, false, .Open(notes_url))
             }
-            if a.update == .Ready { action(mut v, "Restart & Update", 170.0, true, .Window(.Restart)) }
-            if a.update == .Failed { action(mut v, "Try Again", 170.0, true, .Window(.Check)) }
-            let close_label = if a.update is .Ready | .Downloading(_) { "Keep Working" } else { "Close" }
-            action(mut v, close_label, 170.0, false, .Cancel)
-        }
-        return
-    }
-    let label = match prompt {
-        .Waiting(_) | .Choose(_) => "Waiting for the file chooser…"
-        .OpenFailed => "Some files couldn’t be opened as UTF-8 text."
-        .Reviewing => "Review unsaved changes in the other windows."
-        .Windows => "Close this window or quit Blood Letter?"
-        .WindowFailed => "Couldn’t open a new window."
-        .Busy => "Finish the dialog in the other window first."
-        .Unavailable => if std.os.target() is .MacOs { "File chooser unavailable." }
-            else { "File chooser unavailable. Check the desktop portal." }
-        .ReplaceFile => "The file already exists. Replace it?"
-        .AlreadyOpen => "That file is already open in another tab."
-        .Close => "Save changes to “${a.tab_name(a.index)}”?"
-        .Conflict => "File changed or missing. Replace it?"
-        _ => "Couldn’t save. Your edits are still open."
-    }
-    v.col("confirm", ui.Box { h: .Fill, gap: 20.0, align: .Center, justify: .Center, style: background }) { mut v =>
-        v.text_box("question", label, .Fill, .Hug, ink)
-        v.row("options", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
-            if prompt is .Windows { action(mut v, "Close Window", 116.0, false, .CloseWindow) }
-            if prompt is .Close { action(mut v, "Discard", 78.0, false, .Discard) }
-            action(mut v, "Cancel", 74.0, false, .Cancel)
-            if prompt is .Windows { action(mut v, "Quit All", 82.0, true, .Window(.Quit)) }
-            if prompt is .Conflict | .ReplaceFile { action(mut v, "Replace", 82.0, true, .Replace) }
-            if prompt is .Close { action(mut v, "Save", 64.0, true, .Save) }
         }
     }
-    if prompt is .Close { v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save) }
 }

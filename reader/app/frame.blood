@@ -26,6 +26,10 @@ fn Frame.new(move win: ui.Window, move tabs: Vec<Tab>, dir: str, app_version: Ap
 }
 
 fn Frame.close(mut f: Frame) needs { ui.WindowHost } {
+    if f.a.about_icon is .Some(id) {
+        f.win.release_image(id)
+        f.a.about_icon = .None
+    }
     f.a.clear_images(mut f.win)
     f.win.close()
 }
@@ -62,6 +66,10 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
     } else { .None }
     cache.outline = a.tab().outline
     if a.refresh_content(mut win, cache.folder) { scene.invalidate() }
+    if (a.prompt is .About | .Updates) && a.about_icon.is_none() {
+        a.about_icon = upload_about_icon(mut win)
+        if a.about_icon.is_some() { scene.invalidate() }
+    }
     if !(a.prompt is .None) || !a.source_focused() { a.tabs[a.index].editor.preedit = "" }
     let kind = scene.step_host_with(a, mut win, draw)
     if !(kind is ui.engine.FrameKind.Idle) || win.has_pending_submit() {

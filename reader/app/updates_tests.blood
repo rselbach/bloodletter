@@ -40,7 +40,7 @@ test "update controls open from File and restart goes through window review" {
         activate_frame(mut f, bar.child("update"))
         assert f.a.prompt is .Updates
         step_frame(mut f)
-        let restart = ui.key("updates").child("Restart & Update")
+        let restart = updates_id().child("actions").child("Restart & Update")
         activate_frame(mut f, restart)
         assert f.a.action is .Restart && f.a.prompt is .None
         let u = updates.Updater.new(VERSION, BUILD)
@@ -100,7 +100,7 @@ test "status badges, dialog actions, and workspace update sync handle all update
         ws.frames[0].a.prompt = .Updates
         ws.frames[0].scene.invalidate()
         step_frame(mut ws.frames[0])
-        let dl_btn = ui.key("updates").child(if std.os.target() is .MacOs { "Download DMG" } else { "View Release" })
+        let dl_btn = updates_id().child("links").child(if std.os.target() is .MacOs { "Download DMG" } else { "View Release" })
         activate_frame(mut ws.frames[0], dl_btn)
         let expected_url = if std.os.target() is .MacOs {
             updates.macos_download_url("1.2.3", "dmg")
@@ -120,13 +120,13 @@ test "status badges, dialog actions, and workspace update sync handle all update
         ws.frames[0].a.prompt = .Updates
         ws.frames[0].scene.invalidate()
         step_frame(mut ws.frames[0])
-        assert ws.frames[0].scene.rect_of(ui.key("updates").child("Close")).is_some()
+        assert ws.frames[0].scene.rect_of(updates_id().child("actions").child("Close")).is_some()
 
         // Failed offers Try Again which triggers a check action.
         ws.updater.status = .Failed
         ws.sync_updates()
         step_frame(mut ws.frames[0])
-        activate_frame(mut ws.frames[0], ui.key("updates").child("Try Again"))
+        activate_frame(mut ws.frames[0], updates_id().child("actions").child("Try Again"))
         assert ws.frames[0].a.action is .Check
         ws.frames[0].a.action = .None
 
@@ -149,7 +149,7 @@ test "status badges, dialog actions, and workspace update sync handle all update
         ws.frames[0].a.prompt = .Updates
         ws.frames[0].scene.invalidate()
         step_frame(mut ws.frames[0])
-        activate_frame(mut ws.frames[0], ui.key("updates").child("Keep Working"))
+        activate_frame(mut ws.frames[0], updates_id().child("actions").child("Keep Working"))
         assert ws.frames[0].a.action is .DismissUpdate && ws.frames[0].a.prompt is .None
         ws.updater.defer_install()
         ws.sync_updates()

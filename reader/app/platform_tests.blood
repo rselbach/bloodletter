@@ -233,3 +233,28 @@ test "native menu mode omits toolbar File button and keeps traffic-light clearan
         assert edit2.x < MAC_TRAFFIC_INSET
     }
 }
+
+test "About dialog renders Split Specimen overlay over live document and decodes embedded icon" {
+    provide { ui.WindowHost } {
+        let .Some(art) = decode_about_icon() else { assert false; return }
+        assert art.w == 192u32 && art.h == 192u32 && art.pixels.len() == 192u64 * 192u64 * 4u64
+        let win = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(256, 960.0, 820.0)
+        let a = Reader {
+            tabs: [Tab.document("After hours.md", "# Greendale after hours")]
+            app_version: AppVersion { version: "0.1.4", build: 42 }
+            prompt: .About
+            pictures: Map.new()
+        }
+        let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+        let card = scene.rect_of(about_id()) ?? { assert false; return }
+        let imprint = scene.rect_of(about_id().child("imprint")) ?? { assert false; return }
+        let details = scene.rect_of(about_id().child("details")) ?? { assert false; return }
+        assert card.w == 462.0 && imprint.x == card.x && details.x >= imprint.right() - 1.0
+        assert scene.rect_of(page_id()).is_some()
+        scene.input_with(mut a, .Activate(about_id().child("details").child("links").child("GitHub")), draw, on)
+        assert a.url == "https://github.com/rselbach/bloodletter"
+        scene.input_with(mut a, .Activate(about_id().child("details").child("actions").child("Done")), draw, on)
+        assert a.prompt is .None
+    }
+}
