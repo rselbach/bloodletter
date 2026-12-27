@@ -1,12 +1,5 @@
 namespace reader
 
-extern service Portal {
-    fn begin(save: i32, path: [u8]) -> i32 = "bl_portal_begin";
-    fn poll() -> i32 = "bl_portal_poll";
-    fn read(mut paths: [u8]) = "bl_portal_read";
-    fn cancel() = "bl_portal_cancel";
-}
-
 @derive(Copy)
 enum Next { Stay, New, Select(u64), Close(u64), Remove, Quit(u64) }
 
@@ -123,24 +116,6 @@ fn Reader.advance(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>)
     }
 }
 
-fn Reader.dialog(mut a: Reader, mut scene: ui.Scene<Msg>, busy: bool) -> Option<str> needs { Portal } {
-    if a.prompt is .Waiting(_) {
-        let n = Portal.poll()
-        if n == 0 { return .None }
-        scene.invalidate()
-        if n == -1 { a.cancel() }
-        else if n < 0 { a.prompt = .Unavailable }
-        else {
-            let buf = std.buf.filled<u8>(n.to_u64(), 0)
-            let out = std.buf.slice_mut<u8>(mut buf, 0, n.to_u64())
-            Portal.read(mut out)
-            return .Some(utf8(out))
-        }
-    }
-    if a.prompt is .Choose(chooser) && !busy {
-        if Portal.begin(if chooser is .Save { 1 } else { 0 }, a.tab().path) == 0 { a.prompt = .Unavailable }
-        else { a.prompt = .Waiting(chooser) }
-        scene.invalidate()
-    }
-    .None
+fn Reader.dialog(mut a: Reader, mut scene: ui.Scene<Msg>, busy: bool) -> Option<str> needs { Portal, ui.desktop.Host } {
+    poll_file_dialog(mut a, mut scene, busy)
 }

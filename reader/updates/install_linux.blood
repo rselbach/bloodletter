@@ -1,0 +1,258 @@
+namespace updates
+
+pub const LINUX_RUNTIME_FILES: [str; 4] = [
+    "bloodletter",
+    "libwgpu_native.so",
+    "LICENSE.blood.txt",
+    "LICENSE.wgpu-native.txt",
+]
+
+const RENAME_EXCHANGE: u32 = 2u32
+
+priv fn is_known_linux_file(name: str) -> bool {
+    for allowed in LINUX_RUNTIME_FILES {
+        if name == allowed { return true }
+    }
+    false
+}
+
+pub fn is_owned_posix(path: str, file_type: u16, euid: u32) -> bool needs { std.os.Libc } {
+    let st = try {
+        std.os.lstat(path)?
+    } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    (std.sys.stat_mode(st) & POSIX_S_IFMT) == file_type &&
+        std.sys.stat_uid(st) == euid &&
+        (std.sys.stat_mode(st) & POSIX_GROUP_WORLD_WRITE) == 0u16
+}
+
+priv fn readlink_str(path: str) -> Option<str> needs { UpdatesSys } {
+    if !(std.os.target() is .Linux || std.os.target() is .MacOs) { return .None }
+    let buf: Vec<u8> = Vec.filled<u8>(4096u64, 0u8)
+    let n = provide { std.mem.Arena } {
+        try {
+            let cpath = std.ffi.CStr.from_str(path)?
+            UpdatesSys.readlink(cpath, mut buf.view_of_mut())?
+        } catch {
+            std.Malformed { .. } => { return .None }
+            std.os.Errno { .. } => { return .None }
+        }
+    }
+    if n <= 0i64 || n.to_u64() >= buf.len() { return .None }
+    try {
+        .Some(std.text.from_utf8_slice(buf.view_of()[0u64..n.to_u64()])?)
+    } catch {
+        std.Malformed { .. } => .None
+    }
+}
+
+// A custom prefix, system package, or already-replaced executable must never
+// update the user's default installation.
+pub fn linux_installation_in(home: str, running_exe: str, euid: u32) -> Option<str> needs { std.os.Libc, UpdatesSys } {
+    if euid == 0u32 || home.is_empty() { return .None }
+    let parent = std.path.join(std.path.join(home, ".local"), "lib")
+    let dir = std.path.join(parent, "bloodletter")
+    let exe = std.path.join(dir, "bloodletter")
+    if exe != running_exe { return .None }
+    if !is_owned_posix(parent, POSIX_S_IFDIR, euid) { return .None }
+    let parent_writable = posix_access(parent, POSIX_W_OK)
+    if !parent_writable { return .None }
+    if !is_owned_posix(dir, POSIX_S_IFDIR, euid) || !is_owned_posix(exe, POSIX_S_IFREG, euid) {
+        return .None
+    }
+    let listing = try {
+        std.os.list_dir_lossless(dir)?
+    } catch {
+        std.os.Errno { .. } => { return .None }
+    }
+    if !listing.invalid.is_empty() { return .None }
+    for entry in listing.entries {
+        if !is_known_linux_file(entry.name) { return .None }
+    }
+    .Some(dir)
+}
+
+pub fn linux_installation() -> Option<str> needs { std.sys.Env, std.os.Libc, UpdatesSys } {
+    if !(std.os.target() is .Linux) { return .None }
+    let euid = UpdatesSys.geteuid()
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    let .Some(running) = readlink_str("/proc/self/exe") else { return .None }
+    linux_installation_in(home, running, euid)
+}
+
+pub fn is_linux_local_install() -> bool needs { std.sys.Env, std.os.Libc, UpdatesSys } {
+    linux_installation().is_some()
+}
+
+priv fn sanitized_tar_env() -> Vec<str> needs { std.sys.Env } {
+    let vars = std.sys.Env.vars()
+    let out: Vec<str> = []
+    for pair in vars {
+        let (k, v) = pair
+        if k == "TAR_OPTIONS" || k == "PATH" { continue }
+        out.push("$k=$v")
+    }
+    out.push("PATH=/usr/bin:/bin")
+    out
+}
+
+priv fn cleanup_linux_stage(stage: str) needs { std.os.Libc } {
+    for name in LINUX_RUNTIME_FILES {
+        std.os.unlink_quiet(std.path.join(stage, name))
+    }
+    let _ = try {
+        std.os.rmdir(stage)?
+    } catch {
+        std.os.Errno { .. } => ()
+    }
+}
+
+pub fn linux_unpack_and_verify(
+    stage: str,
+    arch: str,
+    archive: [u8],
+    expected_version_line: str,
+    euid: u32,
+) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc } {
+    let root = "bloodletter-linux-$arch/"
+    let cmd = std.sys.Command {
+        program: "/usr/bin/tar"
+        args: [
+            "-xzf", "-", "-C", stage.clone(), "--strip-components=1", "--no-same-owner",
+            "${root}bloodletter",
+            "${root}libwgpu_native.so",
+            "${root}LICENSE.blood.txt",
+            "${root}LICENSE.wgpu-native.txt",
+        ]
+        cwd: ""
+        env: .Some(sanitized_tar_env())
+        stdout: .Null
+        stderr: .Null
+        timeout_ns: 60_000_000_000u64
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Pipe
+        stdout: .Null
+        stderr: .Null
+        own_group: true
+        reset_sigpipe: true
+    }
+    let tar_ok = try {
+        let child = std.sys.spawn_io(cmd, opts)?
+        try {
+            child.write_all(archive)?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move child)
+                return false
+            }
+        }
+        child.close_stdin()
+        let exit = std.sys.IoChild.close_exit(move child)?
+        exit == std.sys.Exit.Code { code: 0u8 }
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if !tar_ok { return false }
+
+    for name in LINUX_RUNTIME_FILES {
+        if !is_owned_posix(std.path.join(stage, name), POSIX_S_IFREG, euid) {
+            return false
+        }
+    }
+
+    let exe = std.path.join(stage, "bloodletter")
+    let probe = std.sys.Command {
+        program: exe
+        args: ["--version"]
+        cwd: ""
+        env: .None
+        stdout: .Capture
+        stderr: .Null
+        timeout_ns: 15_000_000_000u64
+    }
+    let probe_out = try {
+        let out = std.sys.Process.run(probe)?
+        out.stdout
+    } catch {
+        std.sys.IoError { .. } => { return false }
+        std.sys.Nonzero { .. } => { return false }
+    }
+    probe_out == expected_version_line
+}
+
+priv fn linux_exchange(stage: str, dir: str) -> bool needs { UpdatesSys } {
+    if std.os.target() is .Linux {
+        provide { std.mem.Arena } {
+            try {
+                let cstage = std.ffi.CStr.from_str(stage)?
+                let cdir = std.ffi.CStr.from_str(dir)?
+                let _ = UpdatesSys.renameat2(std.os.AT_FDCWD, cstage, std.os.AT_FDCWD, cdir, RENAME_EXCHANGE)?
+                true
+            } catch {
+                std.Malformed { .. } => false
+                std.os.Errno { .. } => false
+            }
+        }
+    } else {
+        false
+    }
+}
+
+pub fn linux_install(archive: [u8], expected_version_line: str) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc, UpdatesSys } {
+    if !(std.os.target() is .Linux) { return false }
+    let .Some(dir) = linux_installation() else { return false }
+    let euid = UpdatesSys.geteuid()
+    let parent = try {
+        std.path.parent(dir)?
+    } catch {
+        std.NotFound { .. } => { return false }
+    }
+    let stage = try {
+        std.os.temp_dir(parent, "bloodletter")?
+    } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    defer cleanup_linux_stage(stage)
+
+    if !linux_unpack_and_verify(stage, host_linux_arch(), archive, expected_version_line, euid) {
+        return false
+    }
+
+    // Serialize independent instances even without a desktop session bus.
+    let flags = std.os.O_RDONLY | std.os.o_directory() | std.os.o_nofollow() | std.os.O_CLOEXEC
+    let lock_fd = try {
+        std.os.open(dir, flags, 0u32)?
+    } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    defer {
+        let _ = try { std.os.close(move lock_fd)? } catch { std.os.Errno { .. } => () }
+    }
+    let locked = try {
+        std.os.flock(lock_fd, .ExclusiveNonBlocking)?
+        true
+    } catch {
+        std.os.Errno { .. } => false
+    }
+    if !locked || !is_linux_local_install() { return false }
+    linux_exchange(stage, dir)
+}
+
+pub fn linux_restart(paths: Vec<str>) needs { std.sys.Env, std.sys.ProcSys } {
+    if !(std.os.target() is .Linux) { return }
+    let .Some(home) = std.sys.Env.var("HOME") else { return }
+    let dir = std.path.join(std.path.join(std.path.join(home, ".local"), "lib"), "bloodletter")
+    let exe = std.path.join(dir, "bloodletter")
+    let argv: Vec<str> = [exe.clone()]
+    for p in paths {
+        argv.push(p.clone())
+    }
+    let env = std.sys.Env.snapshot()
+    let _ = try {
+        std.sys.exec_replace(exe, argv, env)?
+    } catch {
+        std.os.Errno { .. } => ()
+    }
+}

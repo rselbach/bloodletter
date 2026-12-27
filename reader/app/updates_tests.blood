@@ -1,76 +1,160 @@
 namespace reader
 
-fn example_download(arch: str) -> Download {
-    Download {
-        arch: arch.clone()
-        url: "$RELEASES/download/v1.2.3/Bloodletter-1.2.3-linux-$arch.tar.gz"
-        size: 1024
-        sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    }
+fn step_frame(mut f: Frame) needs { ui.WindowHost } {
+    let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
 }
 
-test "signed release selection requires the stable app, exact download and native architecture" {
-    let r = Release {
-        schema: 1, app: "local.bloodletter.editor", channel: "stable", version: "1.2.3", build: 9
-        notes_url: "$RELEASES/tag/v1.2.3"
-        linux: [example_download("x86_64"), example_download("aarch64")]
-    }
-    assert r.candidate("aarch64") == .Some(1)
-    assert r.candidate("x86_64") == .Some(0)
-    assert r.candidate("arm64").is_none()
-    r.channel = "beta"
-    assert r.candidate("x86_64").is_none()
-    r.channel = "stable"
-    r.linux[0].url = "https://greendale.edu/film.tar.gz"
-    assert r.candidate("x86_64").is_none()
-    r.linux[0] = example_download("aarch64")
-    assert r.candidate("aarch64").is_none()
-    r.linux[0] = example_download("x86_64")
-    r.linux[1].size = 134217729
-    assert r.candidate("aarch64").is_none()
-    r.linux[1].size = 1024
-    r.linux[1].sha256 = "Greendale"
-    assert r.candidate("aarch64").is_none()
+fn activate_frame(mut f: Frame, id: ui.Id) {
+    f.scene.input_with(mut f.a, .Activate(id), draw, on)
 }
 
-test "only numbered stable releases qualify for automatic updates" {
-    assert stable("1.2.3", 12)
-    assert !stable("1.2.3", 0)
-    assert !stable("1.2.3-rc.1", 11)
-    assert !stable("1.2.3-rc", 11)
-    assert !stable("development", 0)
-    assert !stable("1..3", 11)
+test "release constants and labels delegate to the shared updates package" {
+    provide { std.sys.Host, updates.UpdatesSys } {
+        assert RELEASES == updates.REPOSITORY
+        assert release_label("1.2.3", 9) == updates.release_label("1.2.3", 9)
+        let v = installed_version()
+        assert v.version == VERSION && v.build == BUILD
+        assert v.label() == release_label(VERSION, BUILD)
+    }
 }
 
 test "update controls open from File and restart goes through window review" {
-    provide { ui.WindowHost, std.os.Libc, viewstate.SQLite, std.sys.Host, Portal } {
+    provide { ui.WindowHost, std.os.Libc, viewstate.SQLite, std.sys.Host, Portal, updates.UpdatesSys, std.sys.ProcSys } {
         let f = Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], "")
+        f.a.native_menu = false
         f.a.prompt = .Files
-        let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
+        step_frame(mut f)
         let check = file_menu_id().child("Check for Updates…")
-        f.scene.input_with(mut f.a, .Activate(check), draw, on)
+        activate_frame(mut f, check)
         assert f.a.action is .Check
         f.a.action = .None
         f.a.update = .Ready
         f.a.version = "1.2.3"
         f.a.tabs[0].editor.insert("Abed")
         f.scene.invalidate()
-        let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
+        step_frame(mut f)
         let bar = window_id().child("status")
         let badge = f.scene.rect_of(bar.child("update")) ?? { assert false; return }
         let stats = f.scene.rect_of(bar.child("statistics")) ?? { assert false; return }
         assert badge.right() < stats.x
-        f.scene.input_with(mut f.a, .Activate(bar.child("update")), draw, on)
+        activate_frame(mut f, bar.child("update"))
         assert f.a.prompt is .Updates
-        let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
+        step_frame(mut f)
         let restart = ui.key("updates").child("Restart & Update")
-        f.scene.input_with(mut f.a, .Activate(restart), draw, on)
+        activate_frame(mut f, restart)
         assert f.a.action is .Restart && f.a.prompt is .None
-        let ws = Workspace { frames: [move f], updater: Updater { status: .Ready, restart: true } }
+        let u = updates.Updater.new(VERSION, BUILD)
+        u.status = .Ready
+        u.restart = true
+        let ws = Workspace { frames: [move f], updater: move u }
         ws.quit_all()
         assert ws.frames[0].a.prompt is .Close
         ws.cancel_quit()
         assert !ws.updater.restart && ws.updater.status == .Ready
         assert ws.frames[0].a.tab().editor.doc.text() == "Abed"
+        Workspace.close(move ws)
+    }
+}
+
+test "status badges, dialog actions, and workspace update sync handle all update states" {
+    provide { ui.WindowHost, std.os.Libc, viewstate.SQLite, std.sys.Host, updates.UpdatesSys } {
+        let f = Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], "")
+        let u = updates.Updater.new("0.1.0", 5)
+        let ws = Workspace { frames: [move f], updater: move u }
+        let bar = window_id().child("status")
+
+        // Idle and automatic Current remain quiet (Markdown format label, no update badge).
+        ws.updater.status = .Idle
+        ws.sync_updates()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_none()
+        assert ws.frames[0].scene.rect_of(bar.child("format")).is_some()
+
+        ws.updater.status = .Current
+        ws.updater.manual_check = false
+        ws.sync_updates()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_none()
+
+        // Manual Current shows badge and dismisses cleanly back to Idle.
+        ws.updater.manual_check = true
+        ws.sync_updates()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_some()
+        ws.updater.dismiss()
+        ws.sync_updates()
+        assert ws.frames[0].a.update == .Idle && !ws.frames[0].a.update_manual
+
+        // Downloading shows badge.
+        ws.updater.status = .Downloading(42)
+        ws.updater.version = "1.2.3"
+        ws.updater.notes_url = updates.notes_url("1.2.3")
+        ws.sync_updates()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_some()
+
+        // Manual update exposes Download DMG (macOS) / View Release (Linux) and Release Notes.
+        ws.updater.status = .Manual
+        ws.updater.download_url = updates.macos_download_url("1.2.3", "dmg")
+        ws.sync_updates()
+        ws.frames[0].a.prompt = .Updates
+        ws.frames[0].scene.invalidate()
+        step_frame(mut ws.frames[0])
+        let dl_btn = ui.key("updates").child(if std.os.target() is .MacOs { "Download DMG" } else { "View Release" })
+        activate_frame(mut ws.frames[0], dl_btn)
+        let expected_url = if std.os.target() is .MacOs {
+            updates.macos_download_url("1.2.3", "dmg")
+        } else {
+            updates.notes_url("1.2.3")
+        }
+        assert ws.frames[0].a.url == expected_url
+        ws.frames[0].a.url = ""
+
+        // Incompatible shows badge and dialog with Close button.
+        ws.updater.status = .Incompatible
+        ws.sync_updates()
+        ws.frames[0].a.prompt = .None
+        ws.frames[0].scene.invalidate()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_some()
+        ws.frames[0].a.prompt = .Updates
+        ws.frames[0].scene.invalidate()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(ui.key("updates").child("Close")).is_some()
+
+        // Failed offers Try Again which triggers a check action.
+        ws.updater.status = .Failed
+        ws.sync_updates()
+        step_frame(mut ws.frames[0])
+        activate_frame(mut ws.frames[0], ui.key("updates").child("Try Again"))
+        assert ws.frames[0].a.action is .Check
+        ws.frames[0].a.action = .None
+
+        // InstallFailed and RestartFailed show badges.
+        ws.updater.status = .InstallFailed
+        ws.sync_updates()
+        ws.frames[0].a.prompt = .None
+        ws.frames[0].scene.invalidate()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_some()
+
+        ws.updater.status = .RestartFailed
+        ws.sync_updates()
+        step_frame(mut ws.frames[0])
+        assert ws.frames[0].scene.rect_of(bar.child("update")).is_some()
+
+        // Dismissing Ready dialog via Keep Working signals DismissUpdate and defers install.
+        ws.updater.status = .Ready
+        ws.sync_updates()
+        ws.frames[0].a.prompt = .Updates
+        ws.frames[0].scene.invalidate()
+        step_frame(mut ws.frames[0])
+        activate_frame(mut ws.frames[0], ui.key("updates").child("Keep Working"))
+        assert ws.frames[0].a.action is .DismissUpdate && ws.frames[0].a.prompt is .None
+        ws.updater.defer_install()
+        ws.sync_updates()
+        assert ws.frames[0].a.update_deferred
+
+        Workspace.close(move ws)
     }
 }

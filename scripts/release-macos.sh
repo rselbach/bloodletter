@@ -130,7 +130,6 @@ main() {
   lipo "${app}/Contents/MacOS/Bloodletter" -verify_arch arm64
 
   import_certificate
-  sign --options runtime "${app}/Contents/PlugIns/Updates.bundle"
   sign --options runtime "${app}"
   codesign --verify --deep --strict "${app}"
   hdiutil create -quiet -volname "Blood Letter" -srcfolder "${root}" \

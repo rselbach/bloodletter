@@ -1,0 +1,803 @@
+namespace updates
+
+fn test_seed() -> [u8; 32] {
+    let seed: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 {
+        seed[i] = (i + 7u64).to_u8()
+    }
+    seed
+}
+
+fn example_release(version: str, build: u64, data: [u8], with_linux: bool) -> Release {
+    let digest = sha256_hex(data)
+    let size = data.len()
+    let artifacts: Vec<Artifact> = [
+        Artifact {
+            kind: "app-zip"
+            os: "macos"
+            arch: "arm64"
+            minimum_os: "15.0"
+            url: macos_download_url(version, "zip")
+            size
+            sha256: digest.clone()
+        },
+        Artifact {
+            kind: "dmg"
+            os: "macos"
+            arch: "arm64"
+            minimum_os: "15.0"
+            url: macos_download_url(version, "dmg")
+            size
+            sha256: digest.clone()
+        },
+    ]
+    let linux: Option<Vec<LinuxArtifact>> = if with_linux {
+        .Some([
+            LinuxArtifact {
+                arch: "aarch64"
+                url: linux_download_url(version, "aarch64")
+                size
+                sha256: digest.clone()
+            },
+            LinuxArtifact {
+                arch: "x86_64"
+                url: linux_download_url(version, "x86_64")
+                size
+                sha256: digest.clone()
+            },
+        ])
+    } else {
+        .None
+    }
+    Release {
+        schema: 1u64
+        app: APP_ID
+        channel: "stable"
+        version: version.clone()
+        build
+        published_at: "2026-10-19T00:00:00Z"
+        notes_url: notes_url(version)
+        artifacts
+        linux
+    }
+}
+
+fn sign_raw_payload(payload: [u8], seed: [u8; 32]) -> Vec<u8> {
+    let msg = std.bytes.Bytes.with_capacity(FEED_CONTEXT.len() + payload.len())
+    msg.push_str(FEED_CONTEXT)
+    msg.push_bytes(payload)
+    let sig = std.crypto.ed25519_sign_bytes(seed, msg.view_of())
+    let sig_vec: Vec<u8> = Vec.with_capacity(64u64)
+    for i in 0..64u64 {
+        sig_vec.push(sig[i])
+    }
+    let env = Envelope {
+        payload: std.enc.base64_str(payload, .Standard)
+        signature: std.enc.base64_str(sig_vec.view_of(), .Standard)
+    }
+    std.bytes.of_str(std.json.encode(env))
+}
+
+fn rejects_open(data: [u8], key: [u8; 32]) -> bool {
+    try {
+        let _ = open_feed_with_key(data, key)?
+        false
+    } catch {
+        UpdateError.Invalid => true
+        UpdateError.Incompatible => true
+        UpdateError.Install => true
+    }
+}
+
+test "ed25519 signature verification matches linux test vector and rejects non-canonical base64" {
+    // Separate test key signed "bloodletter-update-feed-v1\nGreendale".
+    let key_b64 = "sEZ7c86w/GYTUJHilhM1P8KTZZKat8yKWhQp9Ge7d9A="
+    let payload_b64 = "R3JlZW5kYWxl"
+    let sig_b64 = "Di+F44BP3qdTsJIKMh2rqiCiGLh6Yev/YWWTX39a3bwSOcZgOZZqztSE8wo1OuOOhHBMHiMkYok8w7S/Rw4ZDg=="
+    let bad_sig_b64 = "Ai+F44BP3qdTsJIKMh2rqiCiGLh6Yev/YWWTX39a3bwSOcZgOZZqztSE8wo1OuOOhHBMHiMkYok8w7S/Rw4ZDg=="
+
+    let key = try { decode_key_32(key_b64)? } catch { _ => { assert false; return } }
+    let decoded = try { verify_payload_with_key(payload_b64, sig_b64, key)? } catch { _ => { assert false; return } }
+    let text = try { std.text.from_utf8(decoded)? } catch { _ => { assert false; return } }
+    assert text == "Greendale"
+
+    // Pinned production key must reject the test-key signature.
+    let pinned_rejected = try {
+        let _ = verify_payload(payload_b64, sig_b64)?
+        false
+    } catch { _ => true }
+    assert pinned_rejected
+
+    // Tampered signature must fail.
+    let tamper_rejected = try {
+        let _ = verify_payload_with_key(payload_b64, bad_sig_b64, key)?
+        false
+    } catch { _ => true }
+    assert tamper_rejected
+
+    // Non-canonical base64 (missing padding, whitespace, non-zero trailing bits) must fail.
+    let bad_b64s: [str; 5] = ["", "R3JlZW5kYWx", "R3JlZW5kYWxl\n", "AB==", "R3JlZW5kYWxl "]
+    for bad in bad_b64s {
+        let ok = try {
+            let _ = decode_canonical_base64(bad, FEED_LIMIT)?
+            true
+        } catch { _ => false }
+        assert !ok
+    }
+}
+
+test "signed feed validation, tamper rejection and candidate selection" {
+    let seed = test_seed()
+    let key = std.crypto.ed25519_public(seed)
+    let sample = std.bytes.of_str("Troy and Abed in the Morning")
+    let rel = example_release("0.0.2", 2u64, sample.view_of(), false)
+
+    let envelope = try { sign_release(rel, seed)? } catch { _ => { assert false; return } }
+    let checked = try { open_feed_with_key(envelope.view_of(), key)? } catch { _ => { assert false; return } }
+    assert checked.version == "0.0.2" && checked.build == 2u64 && checked.linux.is_none()
+
+    // Pinned production key must reject test-signed envelope.
+    let rejected_pinned = try {
+        let _ = open_feed(envelope.view_of())?
+        false
+    } catch { _ => true }
+    assert rejected_pinned
+
+    // Oversized envelope must be rejected.
+    let huge: Vec<u8> = Vec.filled<u8>(FEED_LIMIT + 1u64, 'a')
+    assert rejects_open(huge.view_of(), key)
+
+    // Cross-platform release with both macOS and Linux artifacts.
+    let combined = example_release("0.0.2", 2u64, sample.view_of(), true)
+    let combined_env = try { sign_release(combined, seed)? } catch { _ => { assert false; return } }
+    let cross = try { open_feed_with_key(combined_env.view_of(), key)? } catch { _ => { assert false; return } }
+    assert cross.artifacts.len() == 2u64
+    let .Some(linux_items) = cross.linux else { assert false; return }
+    assert linux_items.len() == 2u64
+
+    // Explicit `"linux": null` in signed JSON must decode cleanly as `.None`.
+    let raw_with_null = std.json.encode(rel).replace("]}", "],\"linux\":null}")
+    let null_env = sign_raw_payload(std.bytes.of_str(raw_with_null).view_of(), seed)
+    let null_rel = try { open_feed_with_key(null_env.view_of(), key)? } catch { _ => { assert false; return } }
+    assert null_rel.linux.is_none()
+
+    // Duplicate Linux architectures must be rejected.
+    let dup_linux = example_release("0.0.2", 2u64, sample.view_of(), true)
+    let .Some(li) = dup_linux.linux else { assert false; return }
+    dup_linux.linux = .Some([li[0u64].clone(), li[0u64].clone()])
+    let dup_payload = std.bytes.of_str(std.json.encode(dup_linux))
+    assert rejects_open(sign_raw_payload(dup_payload.view_of(), seed).view_of(), key)
+
+    // Tampering app id or repository domain in signed payload must fail validation.
+    let raw_json = std.json.encode(rel)
+    let targets: [str; 2] = [APP_ID, "github.com"]
+    for orig in targets {
+        let changed = raw_json.replace(orig, "greendale.edu")
+        let changed_bytes = std.bytes.of_str(changed)
+        assert rejects_open(sign_raw_payload(changed_bytes.view_of(), seed).view_of(), key)
+    }
+
+    // Wrong channel, schema, timestamp, size, sha256 must fail validation.
+    let bad_channel = example_release("0.0.2", 2u64, sample.view_of(), true)
+    bad_channel.channel = "beta"
+    let bad_ch_bytes = std.bytes.of_str(std.json.encode(bad_channel))
+    assert rejects_open(sign_raw_payload(bad_ch_bytes.view_of(), seed).view_of(), key)
+
+    let bad_time = example_release("0.0.2", 2u64, sample.view_of(), true)
+    bad_time.published_at = "2026-10-19 00:00:00Z"
+    let bad_time_bytes = std.bytes.of_str(std.json.encode(bad_time))
+    assert rejects_open(sign_raw_payload(bad_time_bytes.view_of(), seed).view_of(), key)
+
+    let bad_size = example_release("0.0.2", 2u64, sample.view_of(), true)
+    bad_size.artifacts[0u64].size = ARCHIVE_LIMIT + 1u64
+    let bad_size_bytes = std.bytes.of_str(std.json.encode(bad_size))
+    assert rejects_open(sign_raw_payload(bad_size_bytes.view_of(), seed).view_of(), key)
+
+    let bad_hash = example_release("0.0.2", 2u64, sample.view_of(), true)
+    bad_hash.artifacts[0u64].sha256 = "Greendale"
+    let bad_hash_bytes = std.bytes.of_str(std.json.encode(bad_hash))
+    assert rejects_open(sign_raw_payload(bad_hash_bytes.view_of(), seed).view_of(), key)
+
+    // macOS candidate selection.
+    let zip = try { checked.macos_candidate(1u64, "26.1", true)? } catch { _ => { assert false; return } }
+    let dmg = try { checked.macos_candidate(1u64, "15.0", false)? } catch { _ => { assert false; return } }
+    let old = try { checked.macos_candidate(3u64, "26.0", true)? } catch { _ => { assert false; return } }
+    let .Some(z) = zip else { assert false; return }
+    let .Some(d) = dmg else { assert false; return }
+    assert z.kind == "app-zip" && d.kind == "dmg" && old.is_none()
+
+    let incompat_os = try {
+        let _ = checked.macos_candidate(1u64, "14.9", true)?
+        false
+    } catch {
+        UpdateError.Incompatible => true
+        _ => false
+    }
+    assert incompat_os
+
+    // Numeric OS version comparison.
+    assert os_version_at_least("15.10", "15.2")
+    assert !os_version_at_least("15.2", "15.10")
+    assert os_version_at_least("15.0", "15.0.0")
+    assert os_version_at_least("15.0.0", "15.0")
+    assert !os_version_at_least("15.0", "15.0.1")
+
+    // Linux candidate selection.
+    let l_arm = try { cross.linux_candidate(1u64, "aarch64")? } catch { _ => { assert false; return } }
+    let l_x64 = try { cross.linux_candidate(1u64, "x86_64")? } catch { _ => { assert false; return } }
+    let l_old = try { cross.linux_candidate(2u64, "x86_64")? } catch { _ => { assert false; return } }
+    let .Some(la) = l_arm else { assert false; return }
+    let .Some(lx) = l_x64 else { assert false; return }
+    assert la.arch == "aarch64" && lx.arch == "x86_64" && l_old.is_none()
+
+    let l_bad_arch = try {
+        let _ = cross.linux_candidate(1u64, "arm64")?
+        false
+    } catch {
+        UpdateError.Incompatible => true
+        _ => false
+    }
+    assert l_bad_arch
+
+    // Stable version check.
+    assert is_stable_version("1.2.3", 12u64)
+    assert !is_stable_version("1.2.3", 0u64)
+    assert !is_stable_version("1.2.3-rc.1", 11u64)
+    assert !is_stable_version("development", 0u64)
+    assert !is_stable_version("1..3", 11u64)
+
+    // Artifact verification rejects tampered payload.
+    let rev: Vec<u8> = []
+    let i = sample.len()
+    while i > 0u64 {
+        i -= 1u64
+        rev.push(sample[i])
+    }
+    let bad_art = try {
+        checked.artifacts[0u64].verify(rev.view_of())?
+        false
+    } catch { _ => true }
+    assert bad_art
+}
+
+test "redirect allowlist, header parsing, progress math and body checksum verification" {
+    assert validate_redirect_url("https://github.com/rselbach/bloodletter/releases/download/v0.1.0/Bloodletter.zip")
+    assert validate_redirect_url("https://release-assets.githubusercontent.com/github-production-release-asset/1?a=b")
+    assert validate_redirect_url("https://objects.githubusercontent.com/github-production-release-asset-2e65be/2")
+    assert validate_redirect_url("https://GITHUB.COM/rselbach/bloodletter")
+
+    assert !validate_redirect_url("http://github.com/rselbach/bloodletter")
+    assert !validate_redirect_url("https://github.com:443/rselbach/bloodletter")
+    assert !validate_redirect_url("https://github.com:8443/rselbach/bloodletter")
+    assert !validate_redirect_url("https://github.com@greendale.edu/evil.zip")
+    assert !validate_redirect_url("https://evil.github.com/evil.zip")
+    assert !validate_redirect_url("https://github.com.greendale.edu/evil.zip")
+    assert !validate_redirect_url("https://github.com./evil.zip")
+    assert !validate_redirect_url("https://greendale.edu/study-room.zip")
+    assert !validate_redirect_url("https://github.com/space in url")
+
+    // HTTP header parser.
+    let ok200 = std.bytes.of_str("HTTP/2 200 \r\ncontent-type: application/json\r\n\r\nTroy")
+    assert parse_http_headers(ok200.view_of(), false) is .Ok { consumed: 47u64 }
+
+    let cont = std.bytes.of_str("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n\r\nAbed")
+    assert parse_http_headers(cont.view_of(), false) is .Continue { consumed: 25u64 }
+
+    let redir_ok = std.bytes.of_str("HTTP/1.1 302 Found\r\nlocation: https://objects.githubusercontent.com/asset\r\n\r\n")
+    assert parse_http_headers(redir_ok.view_of(), true) == .Redirect { location: "https://objects.githubusercontent.com/asset" }
+    // FEED_URL disables redirects -> must reject 302 even to GitHub.
+    assert parse_http_headers(redir_ok.view_of(), false) == .Invalid
+
+    let redir_evil = std.bytes.of_str("HTTP/1.1 302 Found\r\nLocation: https://greendale.edu/trap\r\n\r\n")
+    assert parse_http_headers(redir_evil.view_of(), true) == .Invalid
+
+    let err404 = std.bytes.of_str("HTTP/1.1 404 Not Found\r\n\r\n")
+    assert parse_http_headers(err404.view_of(), true) == .Invalid
+
+    // Progress and body digest tests (matching linux/update_tests.c).
+    assert compute_progress_percent(4u64, 8u64) == 50i32
+    assert compute_progress_percent(8u64, 8u64) == 99i32
+    assert compute_progress_percent(9u64, 8u64) == 99i32
+
+    let body = std.bytes.of_str("Troy Barnes")
+    let digest = sha256_hex(body.view_of())
+    assert verify_transfer_body(body.view_of(), body.len(), .Some(digest.clone()))
+    assert !verify_transfer_body(body.view_of()[0u64..(body.len() - 1u64)], body.len(), .Some(digest.clone()))
+    let tampered = body.clone()
+    tampered[0u64] = tampered[0u64] ^ 1u8
+    assert !verify_transfer_body(tampered.view_of(), body.len(), .Some(digest))
+}
+
+fn poll_transfer_to_end(mut t: Transfer) -> TransferPoll needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..500u64 {
+        let p = t.poll()
+        if p == .Done || p == .Failed { return p }
+        std.time.sleep(std.time.millis(2i64))
+    }
+    .Pending
+}
+
+test "Transfer streams via IoChild, tracks atomic progress, checks sha256 and aborts oversized responses" {
+    provide { std.sys.Host } {
+        // 1. Valid archive transfer with exact size + SHA-256.
+        let payload = "Troy Barnes"
+        let payload_bytes = std.bytes.of_str(payload)
+        let digest = sha256_hex(payload_bytes.view_of())
+        let cmd_ok = std.sys.Command {
+            program: "/usr/bin/printf"
+            args: ["HTTP/1.1 200 OK\r\n\r\n%s", payload]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        }
+        let t = Transfer.new()
+        assert t.start_command_for_test(cmd_ok, payload_bytes.len(), .Some(digest.clone()), true)
+        assert poll_transfer_to_end(mut t) == .Done
+        assert t.progress() == 99i32
+        let got = t.take_bytes()
+        assert got == payload_bytes
+        Transfer.close(move t)
+
+        // 2. Wrong SHA-256 fails and exposes no bytes.
+        let cmd_bad_hash = std.sys.Command {
+            program: "/usr/bin/printf"
+            args: ["HTTP/1.1 200 OK\r\n\r\n%s", "Abed Nadir!"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        }
+        let t2 = Transfer.new()
+        assert t2.start_command_for_test(cmd_bad_hash, payload_bytes.len(), .Some(digest), true)
+        assert poll_transfer_to_end(mut t2) == .Failed
+        assert t2.take_bytes().is_empty()
+        Transfer.close(move t2)
+
+        // 3. Oversized body aborts child immediately.
+        let cmd_big = std.sys.Command {
+            program: "/usr/bin/printf"
+            args: ["HTTP/1.1 200 OK\r\n\r\nGreendale Community College"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        }
+        let t3 = Transfer.new()
+        assert t3.start_command_for_test(cmd_big, 8u64, .None, false)
+        assert poll_transfer_to_end(mut t3) == .Failed
+        Transfer.close(move t3)
+
+        // 4. Redirect rejected when allow_redirects is false (FEED_URL invariant).
+        let cmd_redir = std.sys.Command {
+            program: "/usr/bin/printf"
+            args: ["HTTP/1.1 302 Found\r\nLocation: https://objects.githubusercontent.com/x\r\n\r\n"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        }
+        let t4 = Transfer.new()
+        assert t4.start_command_for_test(cmd_redir, 1024u64, .None, false)
+        assert poll_transfer_to_end(mut t4) == .Failed
+        Transfer.close(move t4)
+
+        // 5. Cancelling an in-flight transfer resets it cleanly to Idle.
+        let cmd_sleep = std.sys.Command {
+            program: "/bin/sleep"
+            args: ["5"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        }
+        let t5 = Transfer.new()
+        assert t5.start_command_for_test(cmd_sleep, 1024u64, .None, false)
+        assert t5.poll() == .Pending
+        t5.cancel()
+        assert t5.poll() == .Idle
+        assert t5.progress() == 0i32
+        Transfer.close(move t5)
+    }
+}
+
+test "sign_feed_from_dirs hashes release artifacts, signs and self-verifies" {
+    provide { std.sys.Host } {
+        let tmp = try { std.r#test.TempDir.with_prefix("bl-sign-feed-")? } catch { _ => { assert false; return } }
+        let root = tmp.path()
+        let mac_dir = std.path.join(root, "mac")
+        let lin_dir = std.path.join(root, "linux")
+        try {
+            std.sys.Fs.make_dir_all(mac_dir)?
+            std.sys.Fs.make_dir_all(lin_dir)?
+            std.sys.Fs.write(std.path.join(mac_dir, "Bloodletter-0.2.0-macos-arm64.zip"), std.bytes.of_str("Troy zip"))?
+            std.sys.Fs.write(std.path.join(mac_dir, "Bloodletter-0.2.0-macos-arm64.dmg"), std.bytes.of_str("Abed dmg"))?
+            std.sys.Fs.write(std.path.join(lin_dir, "Bloodletter-0.2.0-linux-aarch64.tar.gz"), std.bytes.of_str("Annie arm64"))?
+            std.sys.Fs.write(std.path.join(lin_dir, "Bloodletter-0.2.0-linux-x86_64.tar.gz"), std.bytes.of_str("Jeff x64"))?
+        } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+
+        let seed = test_seed()
+        let seed_vec: Vec<u8> = []
+        for i in 0..32u64 { seed_vec.push(seed[i]) }
+        let seed_b64 = std.enc.base64_str(seed_vec.view_of(), .Standard)
+        let pub_key = std.crypto.ed25519_public(seed)
+        let pub_vec: Vec<u8> = []
+        for i in 0..32u64 { pub_vec.push(pub_key[i]) }
+        let pub_b64 = std.enc.base64_str(pub_vec.view_of(), .Standard)
+
+        let signed = try {
+            sign_feed_from_dirs(
+                "0.2.0", 42u64, "15.0", mac_dir, lin_dir,
+                "$seed_b64\n", pub_b64, "2026-10-19T12:00:00Z",
+            )?
+        } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+
+        let rel = try { open_feed_with_key(signed.view_of(), pub_key)? } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+        assert rel.version == "0.2.0" && rel.build == 42u64
+        assert rel.artifacts.len() == 2u64
+        assert rel.artifacts[0u64].sha256 == sha256_hex(std.bytes.of_str("Troy zip").view_of())
+        assert rel.artifacts[1u64].sha256 == sha256_hex(std.bytes.of_str("Abed dmg").view_of())
+        let .Some(l) = rel.linux else {
+            let _ = try { tmp.close()? } catch { _ => () }
+            assert false
+            return
+        }
+        assert l.len() == 2u64
+        assert l[0u64].sha256 == sha256_hex(std.bytes.of_str("Annie arm64").view_of())
+        assert l[1u64].sha256 == sha256_hex(std.bytes.of_str("Jeff x64").view_of())
+
+        // Wrong expected public key must fail.
+        let wrong_key = try {
+            let _ = sign_feed_from_dirs(
+                "0.2.0", 42u64, "15.0", mac_dir, lin_dir,
+                seed_b64, FEED_KEY, "2026-10-19T12:00:00Z",
+            )?
+            false
+        } catch { _ => true }
+        assert wrong_key
+
+        let _ = try { tmp.close()? } catch { _ => () }
+    }
+}
+
+test "linux installation validator and tarball unpack enforce ownership and version invariants" {
+    provide { std.sys.Host, std.os.Libc, UpdatesSys } {
+        let tmp = try { std.r#test.TempDir.with_prefix("bl-linux-install-")? } catch { _ => { assert false; return } }
+        let home = tmp.path()
+        let dir = std.path.join(std.path.join(std.path.join(home, ".local"), "lib"), "bloodletter")
+        let exe = std.path.join(dir, "bloodletter")
+        let euid = UpdatesSys.geteuid()
+        assert euid != 0u32
+
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.write(exe, std.bytes.of_str("#!/bin/sh\necho 'Blood Letter 0.0.1 (build 1)'\n"))?
+            std.sys.Fs.write(std.path.join(dir, "libwgpu_native.so"), std.bytes.of_str("wgpu"))?
+            std.sys.Fs.write(std.path.join(dir, "LICENSE.blood.txt"), std.bytes.of_str("MIT"))?
+            std.sys.Fs.write(std.path.join(dir, "LICENSE.wgpu-native.txt"), std.bytes.of_str("MIT"))?
+        } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+
+        // Valid installation accepted.
+        assert linux_installation_in(home, exe, euid) == .Some(dir.clone())
+        // Root euid rejected.
+        assert linux_installation_in(home, exe, 0u32).is_none()
+        // Mismatched running binary path rejected.
+        assert linux_installation_in(home, "/usr/bin/bloodletter", euid).is_none()
+
+        // Extra unknown file in runtime dir rejected.
+        let extra = std.path.join(dir, "greendale.txt")
+        let _ = try { std.sys.Fs.write(extra, std.bytes.of_str("extra"))? } catch { _ => () }
+        assert linux_installation_in(home, exe, euid).is_none()
+        std.os.unlink_quiet(extra)
+        assert linux_installation_in(home, exe, euid) == .Some(dir.clone())
+
+        // Group-writable runtime directory must be rejected.
+        let _ = try {
+            let _ = std.sys.Process.run(std.sys.Command {
+                program: "/bin/chmod"
+                args: ["0775", dir.clone()]
+                cwd: ""
+                env: .None
+                stdout: .Null
+                stderr: .Null
+                timeout_ns: 10_000_000_000u64
+            })?
+        } catch { _ => () }
+        assert linux_installation_in(home, exe, euid).is_none()
+        let _ = try {
+            let _ = std.sys.Process.run(std.sys.Command {
+                program: "/bin/chmod"
+                args: ["0755", dir.clone()]
+                cwd: ""
+                env: .None
+                stdout: .Null
+                stderr: .Null
+                timeout_ns: 10_000_000_000u64
+            })?
+        } catch { _ => () }
+        assert linux_installation_in(home, exe, euid) == .Some(dir.clone())
+
+        // Build a real .tar.gz archive and exercise linux_unpack_and_verify.
+        let arch = host_linux_arch()
+        let src_root = std.path.join(home, "pkg-src")
+        let bundle_dir = std.path.join(src_root, "bloodletter-linux-$arch")
+        let stage = std.path.join(home, "stage")
+        try {
+            std.sys.Fs.make_dir_all(bundle_dir)?
+            std.sys.Fs.make_dir_all(stage)?
+            let script = std.path.join(bundle_dir, "bloodletter")
+            std.sys.Fs.write(script, std.bytes.of_str("#!/bin/sh\necho 'Blood Letter 0.0.2 (build 2)'\n"))?
+            let _ = std.sys.Process.run(std.sys.Command {
+                program: "/bin/chmod"
+                args: ["0755", script]
+                cwd: ""
+                env: .None
+                stdout: .Null
+                stderr: .Null
+                timeout_ns: 10_000_000_000u64
+            })?
+            std.sys.Fs.write(std.path.join(bundle_dir, "libwgpu_native.so"), std.bytes.of_str("wgpu-2"))?
+            std.sys.Fs.write(std.path.join(bundle_dir, "LICENSE.blood.txt"), std.bytes.of_str("MIT"))?
+            std.sys.Fs.write(std.path.join(bundle_dir, "LICENSE.wgpu-native.txt"), std.bytes.of_str("MIT"))?
+        } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+
+        let tgz_path = std.path.join(home, "update.tar.gz")
+        let tar_ok = try {
+            let _ = std.sys.Process.run(std.sys.Command {
+                program: "/usr/bin/tar"
+                args: ["-czf", tgz_path.clone(), "-C", src_root, "bloodletter-linux-$arch"]
+                cwd: ""
+                env: .None
+                stdout: .Null
+                stderr: .Null
+                timeout_ns: 10_000_000_000u64
+            })?
+            true
+        } catch { _ => false }
+        assert tar_ok
+
+        let archive = try { std.sys.Fs.read(tgz_path)? } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+        assert !linux_unpack_and_verify(stage, arch, archive.view_of(), "wrong version\n", euid)
+        assert linux_unpack_and_verify(stage, arch, archive.view_of(), "Blood Letter 0.0.2 (build 2)\n", euid)
+
+        let _ = try { tmp.close()? } catch { _ => () }
+    }
+}
+
+fn make_test_mac_bundle(app_path: str, exe_src: str, build: u64, version: str) needs { std.sys.Fs, std.sys.Process } fails { UpdateError } {
+    let contents = std.path.join(app_path, "Contents")
+    let macos_dir = std.path.join(contents, "MacOS")
+    let bin = std.path.join(macos_dir, "Bloodletter")
+    try {
+        std.sys.Fs.make_dir_all(macos_dir)?
+        let _ = std.sys.Fs.copy_file(exe_src, bin)?
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "/bin/chmod"
+            args: ["0755", bin]
+            cwd: ""
+            env: .None
+            stdout: .Null
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        })?
+        let plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n<key>CFBundleIdentifier</key><string>$APP_ID</string>\n<key>CFBundleExecutable</key><string>Bloodletter</string>\n<key>CFBundleVersion</key><string>$build</string>\n<key>CFBundleShortVersionString</key><string>$version</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>LSMinimumSystemVersion</key><string>15.0</string>\n</dict>\n</plist>\n"
+        std.sys.Fs.write(std.path.join(contents, "Info.plist"), std.bytes.of_str(plist))?
+    } catch {
+        _ => { fail UpdateError.Install }
+    }
+    run_silent("/usr/bin/codesign", ["--force", "--sign", "-", app_path.clone()])?
+}
+
+test "macOS StagedMacUpdate verifies codesign, plist, lipo and atomically swaps via renamex_np" {
+    assert bundle_path_from_executable("/Applications/Blood Letter.app/Contents/MacOS/Bloodletter") == .Some("/Applications/Blood Letter.app")
+    assert bundle_path_from_executable("/usr/local/bin/bloodletter").is_none()
+    assert is_translocated_path("/private/var/folders/xx/AppTranslocation/ABC/d/Blood Letter.app")
+    assert !is_translocated_path("/Applications/Blood Letter.app")
+
+    if !(std.os.target() is .MacOs) { return }
+
+    provide { std.sys.Host, std.os.Libc, UpdatesSys } {
+        let .Some(os_ver) = macos_version() else { assert false; return }
+        assert is_os_version(os_ver)
+        let .Some(self_exe) = current_executable_path() else { assert false; return }
+
+        let tmp = try { std.r#test.TempDir.with_prefix("bl-mac-stage-")? } catch { _ => { assert false; return } }
+        let root = tmp.path()
+        let installed = std.path.join(root, "Blood Letter.app")
+        let next = std.path.join(root, "Bloodletter.app")
+        let archive_path = std.path.join(root, "update.zip")
+        let version = "0.0.2"
+
+        let setup_ok = try {
+            make_test_mac_bundle(installed, self_exe, 1u64, version)?
+            make_test_mac_bundle(next, self_exe, 2u64, version)?
+            run_silent("/usr/bin/ditto", ["-c", "-k", "--keepParent", next.clone(), archive_path.clone()])?
+            true
+        } catch { _ => false }
+        if !setup_ok {
+            let _ = try { tmp.close()? } catch { _ => () }
+            assert false
+            return
+        }
+
+        assert is_macos_writable(installed)
+        assert !is_macos_writable("/private/var/folders/x/AppTranslocation/1/d/Blood Letter.app")
+
+        let data = try { std.sys.Fs.read(archive_path)? } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+        let release = example_release(version, 2u64, data.view_of(), false)
+
+        // Production Developer ID + notarized policy MUST reject ad-hoc signed bundle.
+        let prod_rejected = try {
+            let bad = StagedMacUpdate.stage(installed, release, data.view_of())?
+            StagedMacUpdate.close(move bad)
+            false
+        } catch { _ => true }
+        assert prod_rejected
+
+        // Ad-hoc test requirement accepts the signed bundle.
+        let staged = try {
+            StagedMacUpdate.stage(installed, release, data.view_of(), "identifier \"$APP_ID\"")?
+        } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+
+        let installed_plist = std.path.join(std.path.join(installed, "Contents"), "Info.plist")
+        // Wrong current_build (3 >= 2 and != "1") must be rejected without modifying installed app.
+        let wrong_build = try {
+            staged.install(3u64, .None)?
+            false
+        } catch { _ => true }
+        assert wrong_build
+
+        let before = try { read_info_plist(installed_plist)? } catch {
+            _ => {
+                StagedMacUpdate.close(move staged)
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+        assert before.bundle_version == "1"
+
+        // Matching current_build atomically swaps via renamex_np and cleans up staging dir.
+        let swap_ok = try {
+            staged.install(1u64, .None)?
+            true
+        } catch { _ => false }
+        StagedMacUpdate.close(move staged)
+        assert swap_ok
+
+        let after = try { read_info_plist(installed_plist)? } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+        assert after.bundle_version == "2"
+
+        // Archive containing a symlinked Bloodletter.app must be rejected.
+        let sym_root = std.path.join(root, "sym-src")
+        let sym_link = std.path.join(sym_root, "Bloodletter.app")
+        let sym_zip = std.path.join(root, "symlink.zip")
+        let sym_ready = try {
+            std.sys.Fs.make_dir_all(sym_root)?
+            std.os.symlink(next, sym_link)?
+            run_silent("/usr/bin/ditto", ["-c", "-k", sym_root, sym_zip.clone()])?
+            true
+        } catch { _ => false }
+        assert sym_ready
+        let sym_data = try { std.sys.Fs.read(sym_zip)? } catch {
+            _ => {
+                let _ = try { tmp.close()? } catch { _ => () }
+                assert false
+                return
+            }
+        }
+        let sym_release = example_release(version, 3u64, sym_data.view_of(), false)
+        let sym_rejected = try {
+            let bad = StagedMacUpdate.stage(installed, sym_release, sym_data.view_of(), "identifier \"$APP_ID\"")?
+            StagedMacUpdate.close(move bad)
+            false
+        } catch { _ => true }
+        assert sym_rejected
+
+        let _ = try { tmp.close()? } catch { _ => () }
+    }
+}
+
+test "Updater state machine badges, details, defer and dismiss transitions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let u = Updater.new("0.1.0", 5u64)
+        assert u.status == .Idle
+        assert u.badge() == ""
+
+        u.status = .Checking
+        assert u.badge() == ""
+        u.manual_check = true
+        assert u.badge() == "Checking…"
+
+        u.status = .Current
+        assert u.badge() == "Up to date"
+        u.dismiss()
+        assert u.status == .Idle && !u.manual_check
+
+        u.status = .Downloading(42i32)
+        u.version = "0.2.0"
+        assert u.badge() == "Downloading 42%"
+        assert u.detail() == "Blood Letter 0.2.0"
+
+        u.status = .Ready
+        u.restart = true
+        assert u.badge() == "Update ready"
+        u.defer_install()
+        assert u.deferred && !u.restart
+        assert u.badge() == "Installs on quit"
+
+        u.status = .Manual
+        assert u.badge() == "Update available"
+
+        u.status = .Incompatible
+        assert !u.badge().is_empty() && !u.detail().is_empty()
+
+        u.status = .Failed
+        assert u.badge() == "Update failed"
+        u.status = .InstallFailed
+        assert u.badge() == "Update failed"
+        u.status = .RestartFailed
+        assert u.badge() == "Restart failed"
+
+        Updater.close(move u)
+    }
+}

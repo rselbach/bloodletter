@@ -17,11 +17,12 @@ test "dragging a tab outside moves its unsaved history and merging returns it to
         let .Some(tab) = f.detach() else { assert false; return }
         assert tab.mode == .Split && tab.editor.doc.text() == "Troy" && f.a.tab().draft == 1
         let other = Frame.new(ui.Window.headless(.Light), [move tab], "")
-        let ws = Workspace { frames: [move f, move other] }
+        let ws = Workspace { frames: [move f, move other], updater: updates.Updater.new(VERSION, BUILD) }
         ws.merge(0)
         assert ws.frames.len() == 1 && ws.frames[0].a.tabs.len() == 2
         ws.frames[0].a.tabs[1].editor.apply(.Undo)
         assert !ws.frames[0].a.tabs[1].editor.dirty()
+        Workspace.close(move ws)
     }
 }
 
@@ -36,13 +37,15 @@ test "opening across windows selects the owner and Save As cannot overwrite anot
         let ws = Workspace { frames: [
             Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], ""),
             Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 2), Tab.document(path, "Abed")], "")
-        ] }
+        ], updater: updates.Updater.new(VERSION, BUILD) }
         ws.frames[1].a.tabs[1].editor.insert("# ")
         ws.open_files(0, alias)
         assert ws.active == 1 && ws.frames[1].a.index == 1 && ws.frames[0].a.tabs.len() == 1
         assert ws.frames[1].a.tab().editor.doc.text() == "# Abed"
         ws.save_as(0, alias)
-        assert ws.frames[0].a.prompt is .AlreadyOpen && std.sys.Fs.read_text(path)? == "Abed"
+        let already_open = ws.frames[0].a.prompt is .AlreadyOpen
+        Workspace.close(move ws)
+        assert already_open && std.sys.Fs.read_text(path)? == "Abed"
     }
 }
 
@@ -51,7 +54,7 @@ test "cancelling a quit keeps every window including a previously discarded draf
         let ws = Workspace { frames: [
             Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], ""),
             Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 2)], "")
-        ] }
+        ], updater: updates.Updater.new(VERSION, BUILD) }
         ws.frames[0].a.tabs[0].editor.insert("Troy")
         ws.frames[1].a.tabs[0].editor.insert("Abed")
         ws.quit_all()
@@ -63,24 +66,34 @@ test "cancelling a quit keeps every window including a previously discarded draf
         assert !ws.quitting && !ws.frames[0].a.quit
         assert ws.frames[0].a.tab().editor.doc.text() == "Troy"
         assert ws.frames[1].a.tab().editor.doc.text() == "Abed"
+        Workspace.close(move ws)
     }
 }
 
-test "the Linux close event offers both scopes when multiple windows are open" {
+test "the close event handles single-window close and multi-window quit" {
     provide { ui.WindowHost } {
         let f = Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], "")
         f.a.multiple = true
-        let ev = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0, a: 0, b: 0, t_ns: 1 }
-        route(mut f.a, mut f.win, mut f.scene, ev)
-        assert f.a.prompt is .Windows && !f.a.quit
-        let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
-        let options = ui.key("confirm").child("options")
-        f.scene.input_with(mut f.a, .Activate(options.child("Quit All")), draw, on)
-        assert f.a.action is .Quit && f.a.prompt is .None
-        f.a.action = .None
-        route(mut f.a, mut f.win, mut f.scene, ev)
-        let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
-        f.scene.input_with(mut f.a, .Activate(options.child("Close Window")), draw, on)
-        assert f.a.next is .Quit(0) && f.a.action is .None
+        let close_ev = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 0, a: 0, b: 0, t_ns: 1 }
+        if std.os.target() is .MacOs {
+            route(mut f.a, mut f.win, mut f.scene, close_ev)
+            assert f.a.next is .Quit(0) && f.a.action is .None && f.a.prompt is .None
+            f.a.next = .Stay
+            let app_quit = ui.engine.HostEvent { kind: ui.engine.EV_QUIT, mods: 1, a: 0, b: 0, t_ns: 2 }
+            route(mut f.a, mut f.win, mut f.scene, app_quit)
+            assert f.a.action is .Quit && f.a.prompt is .None
+        } else {
+            route(mut f.a, mut f.win, mut f.scene, close_ev)
+            assert f.a.prompt is .Windows && !f.a.quit
+            let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
+            let options = ui.key("confirm").child("options")
+            f.scene.input_with(mut f.a, .Activate(options.child("Quit All")), draw, on)
+            assert f.a.action is .Quit && f.a.prompt is .None
+            f.a.action = .None
+            route(mut f.a, mut f.win, mut f.scene, close_ev)
+            let _ = f.scene.step_with(f.a, mut f.win, ui.OutlineText {}, draw)
+            f.scene.input_with(mut f.a, .Activate(options.child("Close Window")), draw, on)
+            assert f.a.next is .Quit(0) && f.a.action is .None
+        }
     }
 }

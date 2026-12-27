@@ -1,20 +1,28 @@
 namespace reader
 
 @derive(Copy)
-enum WindowAction { None, New, Detach, Merge, Quit, Check, Restart }
+enum WindowAction { None, New, Detach, Merge, Quit, Check, Restart, DismissUpdate }
 
 struct Workspace {
     frames: Vec<Frame>
     active: u64 = 0
     drafts: u64 = 0
     quitting: bool = false
-    updater: Updater = Updater {}
+    app_version: AppVersion = AppVersion {}
+    menu_wire: std.bytes.Bytes = std.bytes.Bytes.new()
+    updater: updates.Updater
+}
+
+fn Workspace.close(move ws: Workspace) needs { std.sys.Process, std.os.Libc } {
+    let Workspace { frames: _, active: _, drafts: _, quitting: _, app_version: _, menu_wire: _, updater } = move ws
+    updates.Updater.close(move updater)
 }
 
 // Blood derives the Wayland app ID from the initial title. Set the
 // document-specific title after opening so all windows share that ID.
+// `tabbed: true` moves macOS's Window -> Close to Cmd+Shift+W so File -> Close Tab owns Cmd+W.
 fn open_window() -> Option<ui.Window> needs { ui.WindowHost } {
-    let win = ui.Window.open(960.0, 820.0, "Blood Letter", .Dark, .Standard {})
+    let win = ui.Window.open(960.0, 820.0, "Blood Letter", .Dark, .Standard { tabbed: true })
     if !win.is_open() { return .None }
     register_fonts(mut win)
     .Some(move win)
@@ -47,9 +55,10 @@ fn Workspace.spawn(mut ws: Workspace, i: u64, detach: bool) needs { ui.WindowHos
         ws.drafts += 1
         tabs.push(Tab.document("", "", ws.drafts))
     }
-    let frame = Frame.new(move win, move tabs, ws.frames[i].a.state_dir)
+    let frame = Frame.new(move win, move tabs, ws.frames[i].a.state_dir, ws.app_version.clone())
     ws.active = ws.frames.len()
     ws.frames.push(move frame)
+    ws.sync_updates()
 }
 
 fn Workspace.merge(mut ws: Workspace, i: u64) needs { ui.WindowHost, viewstate.SQLite } {
@@ -80,7 +89,7 @@ fn Workspace.quit_all(mut ws: Workspace) needs { ui.WindowHost, std.sys.Fs, std.
 fn Workspace.cancel_quit(mut ws: Workspace) needs { Portal } {
     ws.quitting = false
     ws.updater.restart = false
-    Portal.cancel()
+    cancel_dialog()
     for f in mut ws.frames {
         f.a.quit = false
         f.a.cancel()
@@ -121,7 +130,7 @@ fn Workspace.open_files(mut ws: Workspace, i: u64, paths: str) needs { ui.Window
     ws.active = first ?? i
 }
 
-fn Workspace.dialog(mut ws: Workspace, i: u64) needs { Desktop, Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
+fn Workspace.dialog(mut ws: Workspace, i: u64) needs { Desktop, Xcb, std.Unsafe, Portal, ui.desktop.Host, ui.WindowHost, std.sys.Env, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     if !(ws.frames[i].a.prompt is .Choose(_) | .Waiting(_)) { return }
     let busy = ws.frames.any { f => f.a.prompt is .Waiting(_) }
     let .Some(paths) = ws.frames[i].poll_dialog(busy) else { return }
@@ -138,54 +147,124 @@ fn Workspace.save_as(mut ws: Workspace, i: u64, paths: str)
     ws.frames[i].choose(.Save, path)
 }
 
-fn Frame.poll_dialog(mut f: Frame, busy: bool) -> Option<str> needs { Portal } {
+fn Frame.poll_dialog(mut f: Frame, busy: bool) -> Option<str> needs { Portal, ui.desktop.Host } {
     f.a.dialog(mut f.scene, busy)
 }
 
 fn Frame.step(mut f: Frame, mut events: buf<ui.engine.HostEvent>, wait: u64)
-    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
+    needs { Portal, ui.desktop.Host, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
     f.cache.focused = false
     tick(mut f.a, mut f.win, mut f.scene, mut f.cache, mut events, wait)
 }
 
-extern service Desktop {
-    fn start(paths: [u8]) -> i32 = "bl_desktop_start";
-    fn poll() -> i64 = "bl_desktop_poll";
-    fn read(mut paths: [u8]) = "bl_desktop_read";
-    fn activate(title: [u8]) = "bl_desktop_activate";
-    fn stop() = "bl_desktop_stop";
-}
-
-fn Workspace.launch(mut ws: Workspace) needs { Desktop, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
-    let size = Desktop.poll()
-    if size < 0 || ws.quitting || ws.busy() { return }
-    let n = size.to_u64()
-    let buf = std.buf.filled<u8>(n, 0)
-    let out = std.buf.slice_mut<u8>(mut buf, 0, n)
-    Desktop.read(mut out)
-    if n > 0 { ws.open_files(ws.active, utf8(out)) }
+fn Workspace.launch(mut ws: Workspace) needs { Desktop, Xcb, std.Unsafe, ui.WindowHost, std.sys.Env, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
+    if ws.quitting || ws.busy() { return }
+    let .Some(paths) = platform_launch_poll() else { return }
+    if !paths.is_empty() {
+        let target = ws.active
+        let blank_draft = ws.frames[target].a.tabs.len() == 1
+            && ws.frames[target].a.tabs[0].path.is_empty()
+            && !ws.frames[target].a.tabs[0].editor.dirty()
+            && ws.frames[target].a.tabs[0].editor.doc.text().is_empty()
+        ws.open_files(target, paths)
+        if blank_draft && ws.active == target && ws.frames[target].a.tabs.len() > 1 {
+            let _ = ws.frames[target].a.tabs.try_remove(0)
+            if ws.frames[target].a.index > 0 { ws.frames[target].a.index -= 1 }
+            ws.frames[target].scene.invalidate()
+        }
+    }
     ws.frames[ws.active].present_window()
 }
 
-fn Frame.present_window(mut f: Frame) needs { Desktop, ui.WindowHost } {
-    f.win.set_visible(true)
-    Desktop.activate(f.cache.title)
+fn Workspace.sync_native_menu(mut ws: Workspace) needs { Desktop } {
+    if !uses_native_menu() || ws.frames.is_empty() { return }
+    ws.frames[ws.active].a.multiple = ws.frames.len() > 1
+    let menu = build_native_menu(ws.frames[ws.active].a)
+    let next = menu.encode_bytes()
+    if !std.bytes.eq(next.view_of(), ws.menu_wire.view_of()) {
+        platform_menu_set(next.view_of())
+        ws.menu_wire = move next
+    }
 }
 
-fn run(move tabs: Vec<Tab>, move dir: str) -> u8
-    needs { Desktop, Portal, UpdateHost, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
+fn Workspace.run_action(mut ws: Workspace, i: u64)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process } {
+    let action = ws.frames[i].a.action
+    ws.frames[i].a.action = .None
+    if action is .None { return }
+    if (action is .Merge | .Quit | .Restart) && ws.busy() { ws.frames[i].issue(.Busy); return }
+    match action {
+        .New | .Detach => ws.spawn(i, action is .Detach)
+        .Merge => ws.merge(i)
+        .Quit => ws.quit_all()
+        .Check => {
+            ws.updater.check(std.perf.now_ns(), true)
+            ws.sync_updates()
+            ws.frames[i].issue(.Updates)
+        }
+        .Restart => if ws.updater.status == .Ready {
+            ws.updater.restart = true
+            ws.quit_all()
+        }
+        .DismissUpdate => {
+            if ws.updater.status == .Ready { ws.updater.defer_install() }
+            else { ws.updater.dismiss() }
+            ws.sync_updates()
+        }
+        .None => {}
+    }
+}
+
+fn Workspace.poll_native_menu(mut ws: Workspace)
+    needs { Desktop, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process } {
+    if !uses_native_menu() || ws.frames.is_empty() { return }
+    loop {
+        let id = platform_menu_poll()
+        if id == 0u32 { break }
+        if ws.frames.is_empty() { break }
+        let i = ws.active
+        ws.frames[i].a.drafts = ws.drafts
+        ws.frames[i].a.multiple = ws.frames.len() > 1
+        let menu = build_native_menu(ws.frames[i].a)
+        let .Some(msg) = menu.take(id) else { continue }
+        let _ = on(mut ws.frames[i].a, move msg, ui.Cmds.new<Msg>())
+        ws.frames[i].a.advance(mut ws.frames[i].win, mut ws.frames[i].scene)
+        ws.frames[i].scene.invalidate()
+        ws.drafts = ws.frames[i].a.drafts
+        if !ws.quitting { ws.run_action(i) }
+    }
+}
+
+fn Frame.present_window(mut f: Frame) needs { Desktop, Xcb, std.Unsafe, ui.WindowHost, std.sys.Env } {
+    f.win.set_visible(true)
+    platform_activate(f.cache.title)
+}
+
+fn run(move tabs: Vec<Tab>, move dir: str, app_version: AppVersion) -> u8
+    needs { Desktop, Xcb, std.Unsafe, Portal, updates.UpdatesSys, ui.desktop.Host, ui.WindowHost, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.ProcSys, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
     let .Some(win) = open_window() else {
-        std.sys.Stdio.eprintln("Blood Letter couldn't open a window. Check the display and Vulkan driver.")
+        if std.os.target() is .MacOs {
+            std.sys.Stdio.eprintln("Blood Letter couldn't open a window.")
+        } else {
+            std.sys.Stdio.eprintln("Blood Letter couldn't open a window. Check the display and Vulkan driver.")
+        }
         return 2
     }
-    defer Portal.cancel()
+    platform_launch_ready()
+    defer cancel_dialog()
     let drafts: u64 = if tabs[0].path.is_empty() { 1 } else { 0 }
-    let ws = Workspace { frames: [Frame.new(move win, move tabs, dir)], drafts }
+    let ws = Workspace {
+        frames: [Frame.new(move win, move tabs, dir, app_version.clone())]
+        drafts
+        app_version: app_version.clone()
+        updater: updates.Updater.new(app_version.version, app_version.build)
+    }
     ws.updater.start(std.perf.now_ns())
-    defer UpdateHost.stop()
     let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     while !ws.frames.is_empty() {
         ws.launch()
+        ws.sync_native_menu()
+        ws.poll_native_menu()
         ws.updates()
         let wait: u64 = 16
         for i in 0..ws.frames.len() {
@@ -205,24 +284,8 @@ fn run(move tabs: Vec<Tab>, move dir: str) -> u8
                 if !ws.frames[i].a.quit && ws.frames[i].a.next is .Stay { ws.cancel_quit(); break }
                 continue
             }
-            let action = ws.frames[i].a.action
-            ws.frames[i].a.action = .None
-            if action is .None { continue }
-            if (action is .Merge | .Quit | .Restart) && ws.busy() { ws.frames[i].issue(.Busy); break }
-            match action {
-                .New | .Detach => ws.spawn(i, action is .Detach)
-                .Merge => ws.merge(i)
-                .Quit => ws.quit_all()
-                .Check => {
-                    ws.updater.check(std.perf.now_ns())
-                    ws.frames[i].issue(.Updates)
-                }
-                .Restart => if ws.updater.status == .Ready {
-                    ws.updater.restart = true
-                    ws.quit_all()
-                }
-                .None => {}
-            }
+            if ws.frames[i].a.action is .None { continue }
+            ws.run_action(i)
             break
         }
         if ws.quitting && (ws.frames.any { f => !f.a.quit }) { continue }
@@ -240,5 +303,6 @@ fn run(move tabs: Vec<Tab>, move dir: str) -> u8
             if ws.active > i || ws.active >= ws.frames.len() { ws.active = if ws.active > 0 { ws.active - 1 } else { 0 } }
         }
     }
+    Workspace.close(move ws)
     0
 }

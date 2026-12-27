@@ -57,11 +57,12 @@ jobs:
         run: |
           MACOSX_DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw Info.plist)"
           export MACOSX_DEPLOYMENT_TARGET
+          make reader-deps
           blood pkg fetch
           blood check
           make test
           make
-          git diff --exit-code -- package.lock
+          git diff --exit-code -- package.lock reader/package.lock
           echo "commit=$(git rev-parse HEAD)" >> "${GITHUB_OUTPUT}"
 
       - name: Sign, notarize and verify the disk image and update ZIP
@@ -86,7 +87,7 @@ jobs:
         env:
           SIGNING_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
         run: |
-          swiftc updates/Feed.swift scripts/SignFeed.swift -o "${RUNNER_TEMP}/sign-feed"
+          (cd reader && blood build updates.main -o "${RUNNER_TEMP}/sign-feed")
           output="${RUNNER_TEMP}/release"
           minimum="$(plutil -extract LSMinimumSystemVersion raw Info.plist)"
           "${RUNNER_TEMP}/sign-feed" "${GITHUB_REF_NAME#v}" "${GITHUB_RUN_NUMBER}" \
@@ -129,7 +130,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-19 lld-19 patchelf desktop-file-utils libglib2.0-dev libssl-dev libsqlite3-dev \
+            clang-19 lld-19 patchelf desktop-file-utils libglib2.0-dev libsqlite3-dev \
             libwayland-dev wayland-protocols libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libfreetype-dev libharfbuzz-dev libfontconfig-dev \
             rpm makepkg pacman-package-manager libarchive-tools zstd imagemagick \

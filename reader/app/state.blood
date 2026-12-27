@@ -1,12 +1,5 @@
 namespace reader
 
-fn state_folder() -> str needs { std.sys.Env, std.os.Libc } {
-    let .Some(root) = std.sys.state_dir() else { return "" }
-    let dir = "$root/bloodletter"
-    std.os.mkdir_all(dir) catch { std.os.Errno { .. } => { return "" } }
-    move dir
-}
-
 fn legacy_file(dir: str, path: str) -> str {
     let key = std.enc.hex_32(std.hash.blake3(path))
     "$dir/$key.json"

@@ -1,0 +1,235 @@
+namespace reader
+
+priv fn make_test_bundle(root: str, bundle_id: str, launcher: Option<str>) -> str needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno, std.sys.IoError } {
+    let contents = "$root/Blood Letter.app/Contents"
+    std.os.mkdir_all("$contents/MacOS")?
+    std.os.mkdir_all("$contents/Resources")?
+    let exe = "$contents/MacOS/Bloodletter"
+    std.sys.write_text(exe, "binary")?
+    let plist = "<?xml version=\"1.0\"?>\n<plist><dict>\n  <key>CFBundleIdentifier</key>\n  <string>$bundle_id</string>\n</dict></plist>\n"
+    std.sys.write_text("$contents/Info.plist", plist)?
+    if launcher is .Some(script) {
+        std.sys.write_text("$contents/Resources/bl", script)?
+    }
+    move exe
+}
+
+test "macOS launcher install creates executable bl once and skips invalid bundles" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let home = dir.join("troy-home")?
+        std.os.mkdir_all(home)?
+        let script = "#!/bin/sh\n# Greendale Community College\nexec /usr/bin/open -b local.bloodletter.editor -- \"$@\"\n"
+        let exe = make_test_bundle(dir.join("bundle")?, "local.bloodletter.editor", .Some(script.clone()))?
+
+        assert install_macos_launcher_from(exe, home)
+        let dest = "$home/.local/bin/bl"
+        assert std.sys.Fs.read_text(dest)? == script
+        let st = std.os.lstat(dest)?
+        assert (std.sys.stat_mode(st) & 0o777u16) == 0o755u16
+
+        // Existing launcher is never overwritten.
+        std.sys.write_text(dest, "#!/bin/sh\n# Jeff Winger custom bl\n")?
+        assert !install_macos_launcher_from(exe, home)
+        assert std.sys.Fs.read_text(dest)? == "#!/bin/sh\n# Jeff Winger custom bl\n"
+
+        // Wrong bundle identifier is skipped.
+        let home2 = dir.join("abed-home")?
+        std.os.mkdir_all(home2)?
+        let other_exe = make_test_bundle(dir.join("other-bundle")?, "edu.greendale.studyroom", .Some(script))?
+        assert !install_macos_launcher_from(other_exe, home2)
+        assert !(std.sys.Fs.exists("$home2/.local/bin/bl")?)
+
+        // Missing Resources/bl is skipped.
+        let missing_exe = make_test_bundle(dir.join("no-bl-bundle")?, "local.bloodletter.editor", .None)?
+        assert !install_macos_launcher_from(missing_exe, home2)
+        assert !(std.sys.Fs.exists("$home2/.local/bin/bl")?)
+    }
+}
+
+test "macOS launcher install leaves dangling symlinks untouched" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let home = dir.join("britta-home")?
+        let bin = "$home/.local/bin"
+        std.os.mkdir_all(bin)?
+        let missing_target = dir.join("Study Room F/missing-bl")?
+        let link = "$bin/bl"
+        std.os.symlink(missing_target, link)?
+
+        let exe = make_test_bundle(dir.join("bundle")?, "local.bloodletter.editor", .Some("#!/bin/sh\necho Greendale\n"))?
+        assert !install_macos_launcher_from(exe, home)
+        assert !(std.sys.Fs.exists(missing_target)?)
+        let st = std.os.lstat(link)?
+        assert (std.sys.stat_mode(st) & 0o170000u16) == 0o120000u16
+    }
+}
+
+test "macOS launch argument filtering strips LaunchServices -psn_ flags only on macOS" {
+    let raw: Vec<str> = ["-psn_0_123456", "Troy.md", "--version", "-psn_9_0", "Abed.md"]
+    let mac = filter_launch_args(raw, true)
+    assert mac.len() == 3 && mac[0] == "Troy.md" && mac[1] == "--version" && mac[2] == "Abed.md"
+    let lin = filter_launch_args(raw, false)
+    assert lin.len() == 5 && lin[0] == "-psn_0_123456" && lin[3] == "-psn_9_0"
+    let only_psn: Vec<str> = ["-psn_0_42"]
+    assert filter_launch_args(only_psn, true).is_empty()
+}
+
+test "file menu shortcut labels use macOS Command glyphs and Linux Ctrl text" {
+    assert shortcut_label_for(true, false, "T") == "⌘T"
+    assert shortcut_label_for(true, true, "N") == "⇧⌘N"
+    assert shortcut_label_for(true, true, "D") == "⇧⌘D"
+    assert shortcut_label_for(true, true, "M") == "⇧⌘M"
+    assert shortcut_label_for(true, false, "O") == "⌘O"
+    assert shortcut_label_for(true, false, "S") == "⌘S"
+    assert shortcut_label_for(true, true, "S") == "⇧⌘S"
+
+    assert shortcut_label_for(false, false, "T") == "Ctrl+T"
+    assert shortcut_label_for(false, true, "N") == "Ctrl+Shift+N"
+    assert shortcut_label_for(false, true, "D") == "Ctrl+Shift+D"
+    assert shortcut_label_for(false, true, "M") == "Ctrl+Shift+M"
+    assert shortcut_label_for(false, false, "O") == "Ctrl+O"
+    assert shortcut_label_for(false, false, "S") == "Ctrl+S"
+    assert shortcut_label_for(false, true, "S") == "Ctrl+Shift+S"
+}
+
+test "state folder preserves macOS Application Support path and Linux XDG state path" {
+    assert state_folder_for(.MacOs, .Some("/Users/troy"), .Some("/ignored")) ==
+        .Some("/Users/troy/Library/Application Support/Bloodletter")
+    assert state_folder_for(.MacOs, .None, .Some("/ignored")).is_none()
+    assert state_folder_for(.MacOs, .Some(""), .Some("/ignored")).is_none()
+
+    assert state_folder_for(.Linux, .Some("/home/abed"), .Some("/home/abed/.local/state")) ==
+        .Some("/home/abed/.local/state/bloodletter")
+    assert state_folder_for(.Linux, .Some("/home/abed"), .None).is_none()
+    assert state_folder_for(.Linux, .Some("/home/abed"), .Some("")).is_none()
+}
+
+test "desktop dialog integration forwards open, save, cancel, errors, and macOS external URLs" {
+    provide { ui.WindowHost, ui.desktop.Host.Memory, std.sys.Host } {
+        let scene = ui.Scene.open<Msg>(64, 800.0, 400.0)
+        let a = Reader {
+            tabs: [Tab.document("/Greendale/Study Room/Troy.md", "# Troy")]
+            pictures: Map.new()
+        }
+
+        // Open multiple files with starting dir from current doc.
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/Greendale/Abed.md", "/Greendale/Annie.md"]))
+        a.prompt = .Choose(.Open)
+        let got_open = poll_desktop_dialog(mut a, mut scene, false)
+        assert got_open == .Some("/Greendale/Abed.md\0/Greendale/Annie.md")
+        assert a.prompt is .Waiting(.Open)
+        let opens = ui.desktop.MemoryDesktopCtrl.open_calls()
+        assert opens.len() == 1
+        assert opens[0].allows_multiple && opens[0].can_choose_files && !opens[0].can_choose_directories
+        assert opens[0].directory == .Some("/Greendale/Study Room")
+        assert opens[0].allowed_extensions.is_empty()
+
+        // Cancel clears prompt.
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
+        a.prompt = .Choose(.Open)
+        assert poll_desktop_dialog(mut a, mut scene, false).is_none()
+        assert a.prompt is .None
+
+        // Save uses current doc filename & directory.
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/Greendale/Study Room/Troy Copy.md"))
+        a.prompt = .Choose(.Save)
+        assert poll_desktop_dialog(mut a, mut scene, false) == .Some("/Greendale/Study Room/Troy Copy.md")
+        assert a.prompt is .Waiting(.Save)
+        let saves = ui.desktop.MemoryDesktopCtrl.save_calls()
+        assert saves.len() == 1 && saves[0].default_name == .Some("Troy.md")
+        assert saves[0].directory == .Some("/Greendale/Study Room")
+
+        // Untitled doc defaults to Untitled.md with no starting directory.
+        let untitled = Reader { tabs: [Tab.document("", "", 1)], pictures: Map.new() }
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some("/Greendale/Untitled.md"))
+        untitled.prompt = .Choose(.Save)
+        assert poll_desktop_dialog(mut untitled, mut scene, false) == .Some("/Greendale/Untitled.md")
+        let saves2 = ui.desktop.MemoryDesktopCtrl.save_calls()
+        assert saves2.len() == 2 && saves2[1].default_name == .Some("Untitled.md") && saves2[1].directory.is_none()
+
+        // Host error transitions to .Unavailable.
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "Greendale power outage" }))
+        a.prompt = .Choose(.Open)
+        assert poll_desktop_dialog(mut a, mut scene, false).is_none()
+        assert a.prompt is .Unavailable
+
+        // On macOS, open_external_url routes through ui.desktop.Host without shelling out.
+        if std.os.target() is .MacOs {
+            open_external_url("https://greendale.edu/study-room")
+            let urls = ui.desktop.MemoryDesktopCtrl.opened_urls()
+            assert urls.len() == 1 && urls[0] == "https://greendale.edu/study-room"
+        }
+    }
+}
+
+test "Info.plist bundle identifier check accepts single-line and multi-line XML" {
+    assert plist_has_bundle_id("<key>CFBundleIdentifier</key><string>local.bloodletter.editor</string>", "local.bloodletter.editor")
+    assert plist_has_bundle_id("<key>CFBundleIdentifier</key>\n\t<string>local.bloodletter.editor</string>", "local.bloodletter.editor")
+    assert !plist_has_bundle_id("<key>CFBundleIdentifier</key><string>edu.greendale.other</string>", "local.bloodletter.editor")
+    assert !plist_has_bundle_id("<dict></dict>", "local.bloodletter.editor")
+}
+
+test "native macOS menu encodes Blood Letter and File submenus and tracks enabled state" {
+    let a = Reader { tabs: [Tab.document("", "", 1)], native_menu: true, pictures: Map.new() }
+    let menu = build_native_menu(a)
+    let wire = menu.encode_bytes()
+    let nodes = ui.decode_menu(wire.view_of())?
+    let submenus: Vec<str> = []
+    let open_id = 0u32
+    let detach_enabled = true
+    let merge_enabled = true
+    for node in nodes {
+        match node {
+            .SubmenuStart { label } => submenus.push(label.clone())
+            .Item { id, label, chord, enabled, .. } => {
+                if label == "Open…" {
+                    open_id = id
+                    assert chord == .Some(ui.cmd("o")) && enabled
+                }
+                if label == "Detach Tab" { detach_enabled = enabled }
+                if label == "Merge Windows" { merge_enabled = enabled }
+            }
+            _ => ()
+        }
+    }
+    assert submenus.len() == 2 && submenus[0] == "Blood Letter" && submenus[1] == "File"
+    assert !detach_enabled && !merge_enabled
+    assert open_id != 0u32
+    let msg = menu.take(open_id)
+    assert msg is .Some(.OpenFile)
+
+    a.tabs.push(Tab.document("", "", 2))
+    a.multiple = true
+    let menu2 = build_native_menu(a)
+    let nodes2 = ui.decode_menu(menu2.encode_bytes().view_of())?
+    for node in nodes2 {
+        if node is .Item { label, enabled, .. } {
+            if label == "Detach Tab" { assert enabled }
+            if label == "Merge Windows" { assert enabled }
+        }
+    }
+}
+
+test "native menu mode omits toolbar File button and keeps traffic-light clearance" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(128, 960.0, 820.0)
+        let a = Reader { tabs: [Tab.document("", "", 1)], native_menu: true, pictures: Map.new() }
+        let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+        let tools = window_id().child("tools")
+        assert scene.rect_of(tools.child("File")).is_none()
+        let edit = scene.rect_of(tools.child("Edit")) ?? { assert false; return }
+        assert edit.x >= MAC_TRAFFIC_INSET
+
+        a.tabs.push(Tab.document("", "", 2))
+        scene.invalidate()
+        let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+        let tab0 = scene.rect_of(window_id().child("tabs").index(0)) ?? { assert false; return }
+        assert tab0.x >= MAC_TRAFFIC_INSET
+        let edit2 = scene.rect_of(tools.child("Edit")) ?? { assert false; return }
+        assert edit2.x < MAC_TRAFFIC_INSET
+    }
+}

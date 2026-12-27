@@ -1,0 +1,219 @@
+// Ask the X11 window manager to activate our matching client window without
+// depending on private host structures (pure Blood port of activate.c).
+namespace reader
+
+priv const XCB_NONE: u32 = 0u32
+priv const XCB_CURRENT_TIME: u32 = 0u32
+priv const XCB_CLIENT_MESSAGE: u8 = 33u8
+priv const XCB_ATOM_CARDINAL: u32 = 6u32
+priv const XCB_ATOM_STRING: u32 = 31u32
+priv const XCB_ATOM_WINDOW: u32 = 33u32
+priv const XCB_ATOM_WM_NAME: u32 = 39u32
+priv const XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY: u32 = 524288u32
+priv const XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT: u32 = 1048576u32
+
+@repr(C) @derive(Copy)
+struct XcbCookie {
+    sequence: u32
+}
+
+@repr(C) @derive(Copy)
+struct XcbScreen {
+    root: u32
+    default_colormap: u32
+    white_pixel: u32
+    black_pixel: u32
+    current_input_masks: u32
+    width_in_pixels: u16
+    height_in_pixels: u16
+    width_in_millimeters: u16
+    height_in_millimeters: u16
+    min_installed_maps: u16
+    max_installed_maps: u16
+    root_visual: u32
+    backing_stores: u8
+    save_unders: u8
+    root_depth: u8
+    allowed_depths_len: u8
+}
+
+@repr(C) @derive(Copy)
+struct XcbScreenIter {
+    data: u64
+    rem: i32
+    index: i32
+}
+
+@repr(C) @derive(Copy)
+struct XcbInternAtomReply {
+    response_type: u8
+    pad0: u8
+    sequence: u16
+    length: u32
+    atom: u32
+}
+
+@repr(C) @derive(Copy)
+struct XcbGetPropertyReply {
+    response_type: u8
+    format: u8
+    sequence: u16
+    length: u32
+    prop_type: u32
+    bytes_after: u32
+    value_len: u32
+    pad0: [u8; 12]
+}
+
+@repr(C) @derive(Copy)
+struct XcbClientMessageEvent {
+    response_type: u8
+    format: u8
+    sequence: u16
+    window: u32
+    event_type: u32
+    data0: u32
+    data1: u32
+    data2: u32
+    data3: u32
+    data4: u32
+}
+
+extern service Xcb {
+    @target(os = "linux")
+    fn connect(display: std.ffi.Ptr<u8>, mut screen: i32) -> std.ffi.MutPtr<u8> = "xcb_connect";
+    @target(os = "linux")
+    fn disconnect(c: std.ffi.MutPtr<u8>) = "xcb_disconnect";
+    @target(os = "linux")
+    fn connection_has_error(c: std.ffi.MutPtr<u8>) -> i32 = "xcb_connection_has_error";
+    @target(os = "linux")
+    fn get_setup(c: std.ffi.MutPtr<u8>) -> std.ffi.Ptr<u8> = "xcb_get_setup";
+    @target(os = "linux")
+    fn setup_roots_iterator(setup: std.ffi.Ptr<u8>) -> XcbScreenIter = "xcb_setup_roots_iterator";
+    @target(os = "linux")
+    fn screen_next(mut it: XcbScreenIter) = "xcb_screen_next";
+    @target(os = "linux")
+    fn intern_atom(c: std.ffi.MutPtr<u8>, only_if_exists: u8, name_len: u16, @ptr name: [u8]) -> XcbCookie = "xcb_intern_atom";
+    @target(os = "linux")
+    fn intern_atom_reply(c: std.ffi.MutPtr<u8>, move cookie: XcbCookie, err: std.ffi.Ptr<u8>) -> std.ffi.Ptr<XcbInternAtomReply> = "xcb_intern_atom_reply";
+    @target(os = "linux")
+    fn get_property(c: std.ffi.MutPtr<u8>, del: u8, window: u32, prop: u32, prop_type: u32, long_offset: u32, long_length: u32) -> XcbCookie = "xcb_get_property";
+    @target(os = "linux")
+    fn get_property_reply(c: std.ffi.MutPtr<u8>, move cookie: XcbCookie, err: std.ffi.Ptr<u8>) -> std.ffi.Ptr<XcbGetPropertyReply> = "xcb_get_property_reply";
+    @target(os = "linux")
+    fn get_property_value_u32(reply: std.ffi.Ptr<XcbGetPropertyReply>) -> std.ffi.Ptr<u32> = "xcb_get_property_value";
+    @target(os = "linux")
+    fn get_property_value_u8(reply: std.ffi.Ptr<XcbGetPropertyReply>) -> std.ffi.Ptr<u8> = "xcb_get_property_value";
+    @target(os = "linux")
+    fn send_event_checked(c: std.ffi.MutPtr<u8>, propagate: u8, dest: u32, mask: u32, ev: XcbClientMessageEvent) -> XcbCookie = "xcb_send_event_checked";
+    @target(os = "linux")
+    fn request_check(c: std.ffi.MutPtr<u8>, move cookie: XcbCookie) -> std.ffi.Ptr<u8> = "xcb_request_check";
+    @target(os = "linux")
+    fn free_raw(p: std.ffi.Ptr<u8>) = "free";
+}
+
+priv fn xcb_free_atom(p: std.ffi.Ptr<XcbInternAtomReply>) needs { Xcb, std.Unsafe } {
+    if !(std.os.target() is .Linux) || p.is_null() { return }
+    Xcb.free_raw(std.ffi.Ptr.from_raw<u8>(p.raw()))
+}
+
+priv fn xcb_free_prop(p: std.ffi.Ptr<XcbGetPropertyReply>) needs { Xcb, std.Unsafe } {
+    if !(std.os.target() is .Linux) || p.is_null() { return }
+    Xcb.free_raw(std.ffi.Ptr.from_raw<u8>(p.raw()))
+}
+
+priv fn xcb_atom(c: std.ffi.MutPtr<u8>, name: str) -> u32 needs { Xcb, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return XCB_NONE }
+    let cookie = Xcb.intern_atom(c, 1u8, name.len().to_u16(), name)
+    let reply = Xcb.intern_atom_reply(c, move cookie, std.ffi.Ptr.null<u8>())
+    if reply.is_null() { return XCB_NONE }
+    defer xcb_free_atom(reply)
+    reply.read().atom
+}
+
+priv fn xcb_request_activation(c: std.ffi.MutPtr<u8>, root: u32, title: str) needs { Xcb, std.Unsafe } {
+    if !(std.os.target() is .Linux) { return }
+    let clients = xcb_atom(c, "_NET_CLIENT_LIST")
+    let pid_atom = xcb_atom(c, "_NET_WM_PID")
+    let active = xcb_atom(c, "_NET_ACTIVE_WINDOW")
+    if clients == XCB_NONE || pid_atom == XCB_NONE || active == XCB_NONE { return }
+
+    let list_cookie = Xcb.get_property(c, 0u8, root, clients, XCB_ATOM_WINDOW, 0u32, 4096u32)
+    let list_ptr = Xcb.get_property_reply(c, move list_cookie, std.ffi.Ptr.null<u8>())
+    if list_ptr.is_null() { return }
+    defer xcb_free_prop(list_ptr)
+    let list = list_ptr.read()
+    if list.format != 32u8 || list.value_len == 0u32 { return }
+
+    let count = list.value_len.to_u64()
+    let ids = Xcb.get_property_value_u32(list_ptr)
+    let cookies: Vec<XcbCookie> = []
+    for i in 0..count {
+        cookies.push(Xcb.get_property(c, 0u8, ids.read_at(i), pid_atom, XCB_ATOM_CARDINAL, 0u32, 1u32))
+    }
+
+    let self_pid = std.os.current_pid()
+    let found: Option<u32> = .None
+    for i in 0..count {
+        let owner_ptr = Xcb.get_property_reply(c, cookies[i], std.ffi.Ptr.null<u8>())
+        if owner_ptr.is_null() { continue }
+        defer xcb_free_prop(owner_ptr)
+        if found.is_some() { continue }
+        let owner = owner_ptr.read()
+        if owner.format != 32u8 || owner.value_len != 1u32 { continue }
+        if Xcb.get_property_value_u32(owner_ptr).read() != self_pid { continue }
+
+        let wid = ids.read_at(i)
+        let name_cookie = Xcb.get_property(c, 0u8, wid, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 0u32, 64u32)
+        let name_ptr = Xcb.get_property_reply(c, move name_cookie, std.ffi.Ptr.null<u8>())
+        if name_ptr.is_null() { continue }
+        defer xcb_free_prop(name_ptr)
+        let name = name_ptr.read()
+        if name.format != 8u8 || name.value_len.to_u64() != title.len() { continue }
+        let bytes = Xcb.get_property_value_u8(name_ptr)
+        let matched = true
+        for k in 0..title.len() {
+            if bytes.read_at(k) != title.byte(k) { matched = false; break }
+        }
+        if matched { found = .Some(wid) }
+    }
+
+    let .Some(wid) = found else { return }
+    let ev = XcbClientMessageEvent {
+        response_type: XCB_CLIENT_MESSAGE
+        format: 32u8
+        sequence: 0u16
+        window: wid
+        event_type: active
+        data0: 1u32
+        data1: XCB_CURRENT_TIME
+        data2: 0u32
+        data3: 0u32
+        data4: 0u32
+    }
+    let mask = XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY
+    let sent = Xcb.send_event_checked(c, 0u8, root, mask, ev)
+    let err = Xcb.request_check(c, move sent)
+    if !err.is_null() { Xcb.free_raw(err) }
+}
+
+fn x11_activate(title: str) needs { Xcb, std.Unsafe, std.sys.Env } {
+    if !(std.os.target() is .Linux) { return }
+    if title.is_empty() || std.sys.Env.var("DISPLAY").is_none() || std.sys.Env.var("WAYLAND_DISPLAY").is_some() { return }
+    let screen: i32 = 0
+    let c = Xcb.connect(std.ffi.Ptr.null<u8>(), mut screen)
+    if c.is_null() { return }
+    defer Xcb.disconnect(c)
+    if Xcb.connection_has_error(c) != 0 { return }
+    let setup = Xcb.get_setup(c)
+    if setup.is_null() { return }
+    let it = Xcb.setup_roots_iterator(setup)
+    while it.rem > 0 && screen > 0 {
+        screen -= 1
+        Xcb.screen_next(mut it)
+    }
+    if it.rem > 0 && it.data != 0u64 {
+        let scr = std.ffi.Ptr.from_raw<XcbScreen>(it.data)
+        xcb_request_activation(c, scr.read().root, title)
+    }
+}

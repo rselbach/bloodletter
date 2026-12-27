@@ -1,18 +1,29 @@
 #!/bin/sh
-# Keep Blood's Linux UI as a local workspace member so the Makefile can generate
-# optional text-input-v3 Wayland IME bindings into reader/pkg/ui/linux/third_party.
+# Keep Blood's UI packages as local workspace members so both macOS and Linux
+# share the same reader workspace and the Makefile can generate optional
+# text-input-v3 Wayland IME bindings into reader/pkg/ui/linux/third_party.
 set -eu
+
 commit=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
 digest=8e19020cbab9370e42d8beb592cdd8453f30293e68ab4d5a31d6443ec38274bd
+
 if [ -e reader/pkg ]; then
   echo "reader/pkg already exists. Remove the old dependency tree first." >&2
   exit 1
 fi
+
 tmp=$(mktemp -d reader/.deps.XXXXXXXX)
 trap 'rm -rf "${tmp}"' EXIT
+
 curl -fsSL --retry 3 -o "${tmp}/blood.tar.gz" \
   "https://codeload.github.com/anomalyco/blood/tar.gz/${commit}"
-echo "${digest}  ${tmp}/blood.tar.gz" | sha256sum -c -
+
+if command -v sha256sum >/dev/null 2>&1; then
+  printf '%s  %s\n' "${digest}" "${tmp}/blood.tar.gz" | sha256sum -c -
+else
+  printf '%s  %s\n' "${digest}" "${tmp}/blood.tar.gz" | shasum -a 256 -c -
+fi
+
 set --
 for pkg in abi color gpu image motion svg xml verify ui; do
   set -- "$@" "blood-${commit}/pkg/${pkg}"

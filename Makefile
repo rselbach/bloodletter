@@ -1,12 +1,9 @@
-ifeq ($(shell uname -s),Linux)
+.DEFAULT_GOAL := app
 .PHONY: app test reader-deps
+
+ifeq ($(shell uname -s),Linux)
 app: reader-deps
 	cd reader && blood pkg fetch && blood build reader.main -o ../bloodletter
-
-test: reader-deps
-	blood pkg fetch
-	blood test
-	cd reader && blood pkg fetch && blood test core/ && blood test app/
 
 PREFIX ?= $(HOME)/.local
 archive := bloodletter-linux-$(shell uname -m)
@@ -31,8 +28,6 @@ install dist: app
 uninstall:
 	PREFIX="$(PREFIX)" DESTDIR="$(DESTDIR)" linux/install uninstall
 
-reader-deps: reader/pkg/ui/package.blood
-
 # Blood enables its Wayland IME adapter when these optional bindings exist.
 protocols := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 input_xml := $(protocols)/unstable/text-input/text-input-unstable-v3.xml
@@ -43,26 +38,17 @@ $(input)-client-protocol.h $(input)-protocol.c &: $(input_xml) | reader/pkg/ui/p
 	wayland-scanner private-code $< $(input)-protocol.c
 	wayland-scanner client-header $< $(input)-client-protocol.h
 endif
-
-reader/pkg/ui/package.blood:
-	scripts/reader-deps
 else
 bundle := Blood Letter.app
 contents := $(bundle)/Contents
-updates := $(contents)/PlugIns/Updates.bundle
-swift := xcrun swiftc -target arm64-apple-macosx$(shell plutil -extract LSMinimumSystemVersion raw Info.plist)
 
-.PHONY: app
-app:
-	mkdir -p "$(contents)/MacOS" "$(contents)/Resources/en.lproj" "$(updates)/Contents/MacOS"
-	blood build bloodletter.main -o "$(contents)/MacOS/Bloodletter"
+app: reader-deps
+	rm -rf "$(contents)/PlugIns"
+	mkdir -p "$(contents)/MacOS" "$(contents)/Resources/en.lproj"
+	cd reader && blood pkg fetch && blood build reader.main -o "../$(contents)/MacOS/Bloodletter"
 	cp Info.plist "$(contents)/"
 	install -m 755 scripts/bl "$(contents)/Resources/bl"
 	cp assets/InfoPlist.strings "$(contents)/Resources/en.lproj/"
-	cp updates/Info.plist "$(updates)/Contents/"
-	$(swift) -O -emit-library -import-objc-header updates/Updates.h updates/*.swift \
-	  -o "$(updates)/Contents/MacOS/Updates"
-	codesign --force --sign - "$(updates)"
 	@set -eu; \
 	  tmp=$$(mktemp -d); \
 	  trap 'rm -rf "$${tmp}"' EXIT; \
@@ -79,16 +65,14 @@ app:
 	    --output-partial-info-plist "$${tmp}/icons.plist"; \
 	  /usr/libexec/PlistBuddy -c "Merge '$${tmp}/icons.plist'" "$(contents)/Info.plist"
 	codesign --force --sign - "$(bundle)"
-
-.PHONY: test
-test:
-	blood test
-	@set -eu; \
-	  tmp=$$(mktemp -d); \
-	  trap 'rm -rf "$${tmp}"' EXIT; \
-	  $(CC) -fobjc-arc -framework Foundation state.m state_tests.m \
-	    -o "$${tmp}/state_tests"; \
-	  "$${tmp}/state_tests"; \
-	  $(swift) updates/Feed.swift updates/Installer.swift update_tests.swift -o "$${tmp}/update_tests"; \
-	  "$${tmp}/update_tests"
 endif
+
+test: reader-deps
+	blood pkg fetch
+	blood test
+	cd reader && blood pkg fetch && blood test core/ && blood test viewstate/ && blood test updates/ && blood test app/
+
+reader-deps: reader/pkg/ui/package.blood
+
+reader/pkg/ui/package.blood:
+	scripts/reader-deps

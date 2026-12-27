@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.24"
-    members: [".", "reader/viewstate", "reader/core"]
+    members: ["reader/core", "reader/viewstate", "reader/updates"]
 }

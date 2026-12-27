@@ -18,31 +18,76 @@ fn reveal_file_item(mut a: Reader, mut scene: ui.Scene<Msg>) {
     }
 }
 
+@derive(Copy, Eq)
+priv enum MenuGroup { File, App }
+
 priv struct FileItem {
     label: str
     shortcut: str = ""
+    chord: Option<ui.KeyChord> = .None
     command: Msg
+    group: MenuGroup = .File
+    enabled: bool = true
     separator: bool = false
 }
 
-priv fn file_items(a: Reader, compact: bool) -> Vec<FileItem> {
+// Single shared command list driving both the Linux Blood UI File dropdown and
+// the macOS native NSMenu (encoded via `ui.Menu<Msg>`).
+priv fn file_items(a: Reader, compact: bool, for_native: bool) -> Vec<FileItem> {
+    let interactive = a.prompt is .None | .Files
     let items: Vec<FileItem> = [
-        FileItem { label: "New Tab", shortcut: "Ctrl+T", command: .New },
-        FileItem { label: "New Window", shortcut: "Ctrl+Shift+N", command: .Window(.New) }
+        FileItem { label: "New Tab", shortcut: shortcut_label(false, "T"), chord: .Some(ui.cmd("t")), command: .New, enabled: interactive },
+        FileItem { label: "New Window", shortcut: shortcut_label(true, "N"), chord: .Some(ui.cmd_shift("n")), command: .Window(.New), enabled: interactive }
     ]
-    if a.tabs.len() > 1 { items.push(FileItem { label: "Detach Tab", shortcut: "Ctrl+Shift+D", command: .Window(.Detach) }) }
-    if a.multiple { items.push(FileItem { label: "Merge Windows", shortcut: "Ctrl+Shift+M", command: .Window(.Merge) }) }
-    items.push(FileItem { label: "Open…", shortcut: "Ctrl+O", command: .OpenFile, separator: true })
-    items.push(FileItem { label: "Save", shortcut: "Ctrl+S", command: .Save })
-    items.push(FileItem { label: "Save As…", shortcut: "Ctrl+Shift+S", command: .SaveAs })
-    if compact { items.push(FileItem { label: "Text Size", command: .Sizing }) }
-    items.push(FileItem { label: "About Blood Letter", command: .About, separator: true })
-    items.push(FileItem { label: "Check for Updates…", command: .Window(.Check) })
+    if for_native || a.tabs.len() > 1 {
+        items.push(FileItem {
+            label: "Detach Tab", shortcut: shortcut_label(true, "D"), chord: .Some(ui.cmd_shift("d"))
+            command: .Window(.Detach), enabled: interactive && a.tabs.len() > 1
+        })
+    }
+    if for_native || a.multiple {
+        items.push(FileItem {
+            label: "Merge Windows", shortcut: shortcut_label(true, "M"), chord: .Some(ui.cmd_shift("m"))
+            command: .Window(.Merge), enabled: interactive && a.multiple
+        })
+    }
+    items.push(FileItem { label: "Open…", shortcut: shortcut_label(false, "O"), chord: .Some(ui.cmd("o")), command: .OpenFile, enabled: interactive, separator: true })
+    items.push(FileItem { label: "Save", shortcut: shortcut_label(false, "S"), chord: .Some(ui.cmd("s")), command: .Save, enabled: interactive })
+    items.push(FileItem { label: "Save As…", shortcut: shortcut_label(true, "S"), chord: .Some(ui.cmd_shift("s")), command: .SaveAs, enabled: interactive })
+    if for_native {
+        items.push(FileItem { label: "Close Tab", shortcut: shortcut_label(false, "W"), chord: .Some(ui.cmd("w")), command: .CloseTab(a.index), enabled: interactive, separator: true })
+        items.push(FileItem { label: "Close Window", shortcut: shortcut_label(true, "W"), chord: .Some(ui.cmd_shift("w")), command: .CloseWindow, enabled: interactive })
+    }
+    if !for_native && compact { items.push(FileItem { label: "Text Size", command: .Sizing, enabled: interactive }) }
+    items.push(FileItem { label: "About Blood Letter", command: .About, group: .App, enabled: interactive, separator: true })
+    items.push(FileItem { label: "Check for Updates…", command: .Window(.Check), group: .App, enabled: interactive })
     move items
 }
 
+priv fn push_native_group(mut menu: ui.Menu<Msg>, title: str, items: Vec<FileItem>, group: MenuGroup) {
+    menu.menu(title) { mut m =>
+        let first = true
+        for item in items {
+            if item.group != group { continue }
+            if item.separator && !first { m.line() }
+            first = false
+            m.item(item.label, item.command.clone())
+            if item.chord is .Some(chord) { m.key(chord) }
+            m.enabled(item.enabled)
+        }
+    }
+}
+
+fn build_native_menu(a: Reader) -> ui.Menu<Msg> {
+    let items = file_items(a, false, true)
+    let menu = ui.Menu.new<Msg>()
+    push_native_group(mut menu, "Blood Letter", items, .App)
+    push_native_group(mut menu, "File", items, .File)
+    move menu
+}
+
 fn file_menu(a: Reader, mut v: ui.View<Msg>) {
-    let items = file_items(a, v.width() < 370.0)
+    let items = file_items(a, v.width() < 370.0, false)
     let top = BAR + (if a.tabs.len() > 1 { TAB_HEIGHT } else { 0.0 })
     let left = toolbar_margin(v.width())
     let width = std.num.clamp(v.width() - left * 2.0, 1.0, 242.0)

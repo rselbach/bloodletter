@@ -1,0 +1,147 @@
+namespace updates
+
+pub fn sign_release(release: Release, seed: [u8; 32]) -> Vec<u8> fails { UpdateError } {
+    release.validate()?
+    let payload_text = std.json.encode(release)
+    let payload_bytes = std.bytes.of_str(payload_text)
+    let msg = std.bytes.Bytes.with_capacity(FEED_CONTEXT.len() + payload_bytes.len())
+    msg.push_str(FEED_CONTEXT)
+    msg.push_bytes(payload_bytes.view_of())
+    let sig = std.crypto.ed25519_sign_bytes(seed, msg.view_of())
+    let sig_vec: Vec<u8> = Vec.with_capacity(64u64)
+    for i in 0..64u64 {
+        sig_vec.push(sig[i])
+    }
+    let envelope = Envelope {
+        payload: std.enc.base64_str(payload_bytes.view_of(), .Standard)
+        signature: std.enc.base64_str(sig_vec.view_of(), .Standard)
+    }
+    let encoded = std.json.encode(envelope)
+    let out = std.bytes.of_str(encoded)
+    let pub_key = std.crypto.ed25519_public(seed)
+    let _ = open_feed_with_key(out.view_of(), pub_key)?
+    out
+}
+
+pub fn sign_feed_from_dirs(
+    version: str,
+    build: u64,
+    minimum_os: str,
+    macos_dir: str,
+    linux_dir: str,
+    seed_b64: str,
+    expected_key_b64: str,
+    published_at: str,
+) -> Vec<u8> needs { std.sys.Fs } fails { UpdateError } {
+    let seed = decode_key_32(seed_b64.trim())?
+    let expected_key = decode_key_32(expected_key_b64)?
+    let actual_key = std.crypto.ed25519_public(seed)
+    for i in 0..32u64 {
+        if actual_key[i] != expected_key[i] { fail UpdateError.Invalid }
+    }
+
+    let artifacts: Vec<Artifact> = []
+    let mac_exts: [str; 2] = ["zip", "dmg"]
+    for ext in mac_exts {
+        let filename = "Bloodletter-$version-macos-arm64.$ext"
+        let path = std.path.join(macos_dir, filename)
+        let data = try {
+            std.sys.Fs.read(path)?
+        } catch {
+            std.sys.IoError { .. } => { fail UpdateError.Invalid }
+        }
+        artifacts.push(Artifact {
+            kind: if ext == "zip" { "app-zip" } else { "dmg" }
+            os: "macos"
+            arch: "arm64"
+            minimum_os: minimum_os.clone()
+            url: macos_download_url(version, ext)
+            size: data.len()
+            sha256: sha256_hex(data.view_of())
+        })
+    }
+
+    let linux: Vec<LinuxArtifact> = []
+    let archs: [str; 2] = ["aarch64", "x86_64"]
+    for arch in archs {
+        let filename = "Bloodletter-$version-linux-$arch.tar.gz"
+        let path = std.path.join(linux_dir, filename)
+        let data = try {
+            std.sys.Fs.read(path)?
+        } catch {
+            std.sys.IoError { .. } => { fail UpdateError.Invalid }
+        }
+        linux.push(LinuxArtifact {
+            arch: arch.clone()
+            url: linux_download_url(version, arch)
+            size: data.len()
+            sha256: sha256_hex(data.view_of())
+        })
+    }
+
+    let release = Release {
+        schema: 1u64
+        app: APP_ID
+        channel: "stable"
+        version: version.clone()
+        build
+        published_at: published_at.clone()
+        notes_url: notes_url(version)
+        artifacts
+        linux: .Some(move linux)
+    }
+    let signed = sign_release(release, seed)?
+    if expected_key_b64 == FEED_KEY {
+        let _ = open_feed(signed.view_of())?
+    }
+    signed
+}
+
+priv fn read_stdin_line() -> str needs { std.sys.Stdio } fails { UpdateError } {
+    let raw = std.bytes.Bytes.new()
+    loop {
+        let n = try {
+            std.sys.Stdio.read_in(mut raw)?
+        } catch {
+            std.sys.IoError { .. } => { fail UpdateError.Invalid }
+        }
+        if n == 0u64 { break }
+        if raw.len() > 256u64 { fail UpdateError.Invalid }
+    }
+    let text = try {
+        raw.to_str()?
+    } catch {
+        std.Malformed { .. } => { fail UpdateError.Invalid }
+    }
+    let lines = text.lines()
+    if lines.is_empty() { fail UpdateError.Invalid }
+    lines[0u64].trim()
+}
+
+pub fn sign_feed_main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { UpdateError, std.sys.IoError } {
+    let args = std.os.args()
+    if args.len() != 5u64 { fail UpdateError.Invalid }
+    let version = args[0u64].clone()
+    let build = try {
+        std.num.parse_u64(args[1u64])?
+    } catch {
+        std.Malformed { .. } => { fail UpdateError.Invalid }
+        std.Overflow { .. } => { fail UpdateError.Invalid }
+    }
+    let minimum_os = args[2u64].clone()
+    let macos_dir = args[3u64].clone()
+    let linux_dir = args[4u64].clone()
+    let seed_b64 = read_stdin_line()?
+    let wall = std.sys.Clock.wall()
+    let whole_secs = (wall.ns / 1_000_000_000i64) * 1_000_000_000i64
+    let published_at = std.time.format_rfc3339(std.time.Timestamp { ns: whole_secs })
+    let data = sign_feed_from_dirs(version, build, minimum_os, macos_dir, linux_dir, seed_b64, FEED_KEY, published_at)?
+    std.sys.Stdio.write_out(data.view_of())?
+}
+
+// Run inside the release environment. Only the public verifier ships with the app.
+pub fn main() fails { UpdateError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        sign_feed_main()?
+    }
+}

@@ -29,8 +29,8 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, .Cancel)
     if prompt is .About {
         v.col("about", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
-            v.text_box("version", release_label(VERSION, BUILD), .Fill, .Hug, ink)
-            v.text_box("description", "A Markdown reader and editor for Linux.", .Fill, .Hug, ink)
+            v.text_box("version", a.app_version.label(), .Fill, .Hug, ink)
+            v.text_box("description", "A Markdown reader and editor.", .Fill, .Hug, ink)
             v.row("links", ui.Box { gap: 8.0, justify: .Center }) { mut v =>
                 action(mut v, "GitHub", 82.0, false, .Open("https://github.com/rselbach/bloodletter"))
                 action(mut v, "Release Notes", 122.0, false, .Open(RELEASES))
@@ -41,26 +41,42 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     }
     if prompt is .Updates {
         let detail = match a.update {
-            .Idle | .Checking => "Checking for updates…"
-            .Current => "You’re up to date."
-            .Downloading(n) => "Downloading Blood Letter ${a.version}… $n%"
-            .Ready => "Blood Letter ${a.version} is ready. Restart now or install on quit."
-            .Manual => "Blood Letter ${a.version} is available from GitHub Releases."
-            .Failed => if a.version.is_empty() { "Couldn’t check for updates. Try again later." }
-                else { "Couldn’t download and verify Blood Letter ${a.version}." }
-            .InstallFailed => "Couldn’t install Blood Letter ${a.version}. You can download it from GitHub."
-            .RestartFailed => "Blood Letter ${a.version} is installed. Quit and reopen the app to use it."
+            .Downloading(n) => if a.version.is_empty() { "Downloading update… $n%" }
+                else { "Downloading Blood Letter ${a.version}… $n%" }
+            .Ready => if a.version.is_empty() {
+                updates.status_detail(a.update, a.version, a.update_deferred)
+            } else if a.update_deferred {
+                "Blood Letter ${a.version} will install when you quit."
+            } else {
+                "Blood Letter ${a.version} is ready. Restart now or keep working until you quit."
+            }
+            .Manual => if a.version.is_empty() {
+                updates.status_detail(a.update, a.version, a.update_deferred)
+            } else {
+                "Blood Letter ${a.version} is available. ${updates.status_detail(a.update, a.version, a.update_deferred)}"
+            }
+            _ => updates.status_detail(a.update, a.version, a.update_deferred)
         }
+        let notes_url = if !a.update_notes_url.is_empty() { a.update_notes_url.clone() }
+            else if !a.version.is_empty() { updates.notes_url(a.version) } else { "" }
+        let has_dmg = std.os.target() is .MacOs && !a.update_download_url.is_empty()
         v.col("updates", ui.Box { h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: background }) { mut v =>
-            v.text_box("installed", release_label(VERSION, BUILD), .Fill, .Hug, ink)
+            v.text_box("installed", a.app_version.label(), .Fill, .Hug, ink)
             v.text_box("message", detail, .Fill, .Hug, ink)
-            if a.update is .Ready | .Manual | .Downloading(_) | .InstallFailed {
-                let url = "$RELEASES/tag/v${a.version}"
-                action(mut v, if a.update is .Manual | .InstallFailed { "View Release" } else { "Release Notes" }, 170.0, false, .Open(url))
+            if a.update is .Manual | .InstallFailed {
+                if has_dmg {
+                    action(mut v, "Download DMG", 170.0, a.update == .Manual, .Open(a.update_download_url.clone()))
+                }
+                if !notes_url.is_empty() {
+                    action(mut v, if has_dmg { "Release Notes" } else { "View Release" }, 170.0, !has_dmg && a.update == .Manual, .Open(notes_url))
+                }
+            } else if a.update is .Ready | .Downloading(_) && !notes_url.is_empty() {
+                action(mut v, "Release Notes", 170.0, false, .Open(notes_url))
             }
             if a.update == .Ready { action(mut v, "Restart & Update", 170.0, true, .Window(.Restart)) }
             if a.update == .Failed { action(mut v, "Try Again", 170.0, true, .Window(.Check)) }
-            action(mut v, "Keep Working", 170.0, false, .Cancel)
+            let close_label = if a.update is .Ready | .Downloading(_) { "Keep Working" } else { "Close" }
+            action(mut v, close_label, 170.0, false, .Cancel)
         }
         return
     }
@@ -71,7 +87,8 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
         .Windows => "Close this window or quit Blood Letter?"
         .WindowFailed => "Couldn’t open a new window."
         .Busy => "Finish the dialog in the other window first."
-        .Unavailable => "File chooser unavailable. Check the desktop portal."
+        .Unavailable => if std.os.target() is .MacOs { "File chooser unavailable." }
+            else { "File chooser unavailable. Check the desktop portal." }
         .ReplaceFile => "The file already exists. Replace it?"
         .AlreadyOpen => "That file is already open in another tab."
         .Close => "Save changes to “${a.tab_name(a.index)}”?"

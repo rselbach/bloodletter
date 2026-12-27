@@ -42,8 +42,14 @@ struct Reader {
     next: Next = .Stay
     action: WindowAction = .None
     multiple: bool = false
-    update: UpdateStatus = .Idle
+    native_menu: bool = false
+    app_version: AppVersion = AppVersion {}
+    update: updates.UpdateStatus = .Idle
     version: str = ""
+    update_deferred: bool = false
+    update_manual: bool = false
+    update_notes_url: str = ""
+    update_download_url: str = ""
     quit: bool = false
     pictures: Map<str, Option<Picture>>
     scroll: f32 = 0.0
@@ -61,7 +67,7 @@ fn draw(a: Reader, mut v: ui.View<Msg>) {
     if !(a.prompt is .None | .Files) { confirmation(a, mut v); return }
     v.stack("workspace", ui.Box.fill()) { mut v =>
         v.col("window", ui.Box.fill()) { mut v => content(a, mut v) }
-        if a.prompt is .Files { file_menu(a, mut v) }
+        if !a.native_menu && a.prompt is .Files { file_menu(a, mut v) }
     }
 }
 
@@ -83,7 +89,7 @@ fn content(a: Reader, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'w' }, ui.Mods { cmd: true, shift: true }, .CloseWindow)
     v.key(.Char { ch: 'w' }, ctrl, .CloseTab(a.index))
     draw_panes(a, mut v)
-    status_bar(a.tab(), a.update, mut v)
+    status_bar(a.tab(), a.update, a.update_deferred, a.update_manual, mut v)
 }
 
 priv fn draw_panes(a: Reader, mut v: ui.View<Msg>) {
@@ -206,17 +212,23 @@ fn on(mut a: Reader, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Replace => if a.prompt is .Conflict | .ReplaceFile { a.save_requested = true }
         .CloseWindow => a.request_quit()
         .Window(op) => { a.cancel(); a.action = op }
-        .Cancel => { a.quit = false; a.cancel() }
+        .Cancel => {
+            let was_updates = a.prompt is .Updates
+            a.quit = false
+            a.cancel()
+            if was_updates { a.action = .DismissUpdate }
+        }
         .Discard => if a.prompt is .Close { a.prompt = .None }
     }
     move cmds
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost, Portal, Desktop, UpdateHost } {
-        let args = std.os.args()
+    provide { std.sys.Host, std.os.Libc, std.sys.ProcSys, viewstate.SQLite, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, Portal, Desktop, Xcb, std.Unsafe, updates.UpdatesSys } {
+        let app_version = installed_version()
+        let args = filter_launch_args(std.os.args(), std.os.target() is .MacOs)
         if !args.is_empty() && args[0] == "--version" {
-            std.sys.Stdio.write_out("${release_label(VERSION, BUILD)}\n") catch {
+            std.sys.Stdio.write_out("${app_version.label()}\n") catch {
                 std.sys.IoError { .. } => { return 1 }
             }
             return 0
@@ -225,8 +237,9 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("Usage: bloodletter [--version | FILE.md ...]")
             return 0
         }
-        let status = Desktop.start(std.text.join(args, "\0"))
-        defer Desktop.stop()
+        install_macos_launcher()
+        let status = platform_launch_start(args)
+        defer platform_launch_stop()
         if status > 0 { return 0 }
         if status < 0 { std.sys.Stdio.eprintln("Couldn’t contact the running Blood Letter window."); return 1 }
         let dir = state_folder()
@@ -239,6 +252,6 @@ pub fn main() -> u8 {
         if args.is_empty() { tabs.push(Tab.document("", "", 1)) }
         if tabs.is_empty() { return 1 }
         for tab in mut tabs { tab.resume(dir) }
-        run(move tabs, move dir)
+        run(move tabs, move dir, app_version)
     }
 }

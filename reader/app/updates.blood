@@ -1,161 +1,67 @@
 namespace reader
 
-const RELEASES: str = "https://github.com/rselbach/bloodletter/releases"
-const FEED: str = "https://rselbach.github.io/bloodletter/update.json"
-const FEED_LIMIT: u64 = 65536
+const RELEASES: str = updates.REPOSITORY
 
-extern service UpdateHost {
-    fn arch(mut out: [u8]) -> i32 = "bl_update_arch";
-    fn local() -> i32 = "bl_update_local";
-    fn verify(payload: [u8], signature: [u8], mut out: [u8]) -> i32 = "bl_update_verify";
-    fn fetch(url: [u8], limit: u64, hash: [u8]) -> i32 = "bl_update_fetch";
-    fn poll() -> i32 = "bl_update_poll";
-    fn progress() -> i32 = "bl_update_progress";
-    fn read(mut out: [u8]) = "bl_update_read";
-    fn install(expected: [u8]) -> i32 = "bl_update_install";
-    fn restart(paths: [u8]) = "bl_update_restart";
-    fn stop() = "bl_update_stop";
+fn release_label(version: str, build: u64) -> str {
+    updates.release_label(version, build)
 }
 
-@derive(std.Json)
-struct Envelope { payload: str, signature: str }
-
-@derive(std.Json)
-struct Download { arch: str, url: str, size: u64, sha256: str }
-
-@derive(std.Json)
-struct Release {
-    schema: u64
-    app: str
-    channel: str
-    version: str
-    build: u64
-    notes_url: str
-    linux: Vec<Download>
+struct AppVersion {
+    version: str = VERSION
+    build: u64 = BUILD
 }
 
-fn release_label(version: str, build: u64) -> str { "Blood Letter $version (build $build)" }
+fn AppVersion.label(v: AppVersion) -> str {
+    release_label(v.version, v.build)
+}
 
-fn stable(version: str, build: u64) -> bool {
-    if build == 0 { return false }
-    let parts = version.split(".")
-    if parts.len() != 3 { return false }
-    for part in parts {
-        if part.is_empty() { return false }
-        for i in 0..part.len() {
-            if !std.text.is_ascii_digit(part.byte(i)) { return false }
+fn installed_version() -> AppVersion needs { std.sys.Process, updates.UpdatesSys } {
+    if std.os.target() is .MacOs && VERSION == "development" && BUILD == 0 {
+        if updates.current_bundle_info() is .Some(info) {
+            return AppVersion {
+                version: if !info.version.is_empty() { info.version } else { VERSION }
+                build: if info.build > 0 { info.build } else { BUILD }
+            }
         }
     }
-    true
+    AppVersion {}
 }
 
-fn Release.candidate(r: Release, arch: str) -> Option<u64> {
-    if r.schema != 1 || r.app != "local.bloodletter.editor" || r.channel != "stable" ||
-        !stable(r.version, r.build) || r.notes_url != "$RELEASES/tag/v${r.version}" ||
-        r.linux.len() != 2 || r.linux[0].arch == r.linux[1].arch { return .None }
-    for item in r.linux {
-        if item.arch != "x86_64" && item.arch != "aarch64" { return .None }
-        let name = "Bloodletter-${r.version}-linux-${item.arch}.tar.gz"
-        if item.url != "$RELEASES/download/v${r.version}/$name" ||
-            item.size == 0 || item.size > 134217728 || item.sha256.len() != 64 { return .None }
-        for i in 0..item.sha256.len() {
-            let b = item.sha256.byte(i)
-            if !std.text.is_ascii_digit(b) && !(b >= 'a' && b <= 'f') { return .None }
-        }
-    }
-    r.linux.find_index { item => item.arch == arch }
-}
-
-fn signed_release(n: u64) -> Option<Release> needs { UpdateHost } {
-    if n == 0 || n > FEED_LIMIT { return .None }
-    let buf = std.buf.filled<u8>(n, 0)
-    let bytes = std.buf.slice_mut<u8>(mut buf, 0, n)
-    UpdateHost.read(mut bytes)
-    let envelope = std.json.decode<Envelope>(utf8(bytes)) ?? { return .None }
-    let size = UpdateHost.verify(envelope.payload, envelope.signature, mut bytes)
-    if size <= 0 { return .None }
-    let release = std.json.decode<Release>(utf8(bytes[0..size.to_u64()])) ?? { return .None }
-    .Some(move release)
-}
-
-@derive(Copy, Eq)
-enum UpdateStatus { Idle, Checking, Current, Downloading(i32), Ready, Manual, Failed, InstallFailed, RestartFailed }
-
-struct Updater {
-    status: UpdateStatus = .Idle
-    version: str = ""
-    build: u64 = 0
-    next_check: u64 = 0
-    restart: bool = false
-}
-
-fn Updater.start(mut u: Updater, now: u64) {
-    if stable(VERSION, BUILD) { u.next_check = now + 10_000_000_000 }
-}
-
-fn Updater.check(mut u: Updater, now: u64) needs { UpdateHost } {
-    if u.status is .Checking | .Downloading(_) | .Ready | .RestartFailed { return }
-    if u.next_check != 0 { u.next_check = now + 3_600_000_000_000 }
-    u.version = ""
-    u.status = if UpdateHost.fetch(FEED, FEED_LIMIT, "") == 1 { .Checking } else { .Failed }
-}
-
-fn Updater.poll(mut u: Updater, now: u64) needs { UpdateHost } {
-    if !(u.status is .Checking | .Downloading(_)) {
-        if u.next_check != 0 && now >= u.next_check && u.status != .Ready { u.check(now) }
-        return
-    }
-    let result = UpdateHost.poll()
-    if result == 0 {
-        if u.status is .Downloading(_) { u.status = .Downloading(UpdateHost.progress()) }
-        return
-    }
-    if result < 0 { u.status = .Failed; return }
-    if u.status is .Downloading(_) { u.status = .Ready; return }
-    let .Some(r) = signed_release(result.to_u64()) else { u.status = .Failed; return }
-    let buf = std.buf.filled<u8>(16, 0)
-    let bytes = std.buf.slice_mut<u8>(mut buf, 0, 16)
-    let n = UpdateHost.arch(mut bytes)
-    let .Some(i) = r.candidate(utf8(bytes[0..n.to_u64()])) else { u.status = .Failed; return }
-    if r.build <= BUILD { u.status = .Current; return }
-    u.version = r.version.clone()
-    u.build = r.build
-    if !stable(VERSION, BUILD) || UpdateHost.local() == 0 { u.status = .Manual; return }
-    let item = r.linux[i]
-    u.status = if UpdateHost.fetch(item.url, item.size, item.sha256) == 1 { .Downloading(0) } else { .Failed }
-}
-
-fn Workspace.updates(mut ws: Workspace) needs { UpdateHost } {
-    ws.updater.poll(std.perf.now_ns())
+fn Workspace.sync_updates(mut ws: Workspace) {
     for f in mut ws.frames {
-        if f.a.update != ws.updater.status || f.a.version != ws.updater.version {
+        if f.a.update != ws.updater.status ||
+            f.a.version != ws.updater.version ||
+            f.a.update_deferred != ws.updater.deferred ||
+            f.a.update_manual != ws.updater.manual_check ||
+            f.a.update_notes_url != ws.updater.notes_url ||
+            f.a.update_download_url != ws.updater.download_url {
             f.a.update = ws.updater.status
             f.a.version = ws.updater.version.clone()
+            f.a.update_deferred = ws.updater.deferred
+            f.a.update_manual = ws.updater.manual_check
+            f.a.update_notes_url = ws.updater.notes_url.clone()
+            f.a.update_download_url = ws.updater.download_url.clone()
             f.scene.invalidate()
         }
     }
 }
 
-// Called only once all windows have approved closing. A failed restart keeps
-// the original windows, including any provisional discards, available.
-fn Workspace.install(mut ws: Workspace) -> bool needs { UpdateHost } {
+fn Workspace.updates(mut ws: Workspace) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc, updates.UpdatesSys } {
+    ws.updater.poll(std.perf.now_ns())
+    ws.sync_updates()
+}
+
+// Called only once all windows have approved closing. A failed install or
+// restart keeps the original windows, including any provisional discards, available.
+fn Workspace.install(mut ws: Workspace) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.ProcSys, updates.UpdatesSys } {
     if ws.updater.status != .Ready { return true }
-    let expected = release_label(ws.updater.version, ws.updater.build)
-    if UpdateHost.install("$expected\n") == 0 {
-        ws.updater.status = .InstallFailed
-        ws.updater.next_check = 0
-        return false
-    }
-    if !ws.updater.restart { return true }
     let paths: Vec<str> = []
     for f in ws.frames {
         for t in f.a.tabs {
             if !t.path.is_empty() { paths.push(t.path.clone()) }
         }
     }
-    UpdateHost.restart(std.text.join(paths, "\0"))
-    // A successful exec replaces the process and never returns.
-    ws.updater.status = .RestartFailed
-    ws.updater.next_check = 0
-    false
+    let ok = ws.updater.install_and_restart(paths)
+    if !ok { ws.sync_updates() }
+    ok
 }

@@ -1,0 +1,422 @@
+namespace updates
+
+pub const DEVELOPER_ID_REQUIREMENT: str = "anchor apple generic and identifier \"local.bloodletter.editor\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"LS8YD2TR79\" and notarized"
+
+const RENAME_SWAP: u32 = 2u32
+const POSIX_W_OK: i32 = 2i32
+const POSIX_S_IFMT: u16 = 61440u16
+const POSIX_S_IFDIR: u16 = 16384u16
+const POSIX_S_IFREG: u16 = 32768u16
+const POSIX_GROUP_WORLD_WRITE: u16 = 18u16
+
+@repr(C)
+pub struct U32Out {
+    pub val: u32
+}
+
+pub shareable extern service UpdatesSys {
+    @target(os = "macos")
+    fn ns_get_executable_path(@ptr mut buf: [u8], mut bufsize: U32Out) -> i32 = "_NSGetExecutablePath";
+    @target(os = "macos")
+    fn renamex_np(from: std.ffi.CStr, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renamex_np";
+    @target(os = "linux")
+    fn renameat2(olddirfd: i32, oldpath: std.ffi.CStr, newdirfd: i32, newpath: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renameat2";
+    @target(os = "linux", os = "macos")
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access";
+    @target(os = "linux", os = "macos")
+    fn geteuid() -> u32 = "geteuid";
+    @target(os = "linux", os = "macos")
+    fn readlink(path: std.ffi.CStr, mut buf: [u8]) -> i64 fails { std.os.Errno } = "readlink";
+}
+
+priv fn posix_access(path: str, mode: i32) -> bool needs { UpdatesSys } {
+    if !(std.os.target() is .Linux | .MacOs) { return false }
+    provide { std.mem.Arena } {
+        try {
+            let cpath = std.ffi.CStr.from_str(path)?
+            UpdatesSys.access(cpath, mode) == 0i32
+        } catch {
+            std.Malformed { .. } => false
+        }
+    }
+}
+
+@derive(Eq)
+pub struct MacBundleInfo {
+    pub app_path: str
+    pub bundle_id: str
+    pub executable: str
+    pub bundle_version: str
+    pub build: u64
+    pub version: str
+    pub minimum_os: str
+    pub release: bool
+}
+
+priv fn run_silent(program: str, args: Vec<str>) needs { std.sys.Process } fails { UpdateError } {
+    let cmd = std.sys.Command {
+        program: program.clone()
+        args: args.clone()
+        cwd: ""
+        env: .None
+        stdout: .Null
+        stderr: .Null
+        timeout_ns: 60_000_000_000u64
+    }
+    try {
+        let _ = std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { .. } => { fail UpdateError.Install }
+        std.sys.Nonzero { .. } => { fail UpdateError.Install }
+    }
+}
+
+priv fn run_capture_stdout(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { UpdateError } {
+    let cmd = std.sys.Command {
+        program: program.clone()
+        args: args.clone()
+        cwd: ""
+        env: .None
+        stdout: .Capture
+        stderr: .Null
+        timeout_ns: 30_000_000_000u64
+    }
+    try {
+        let out = std.sys.Process.run(cmd)?
+        out.stdout
+    } catch {
+        std.sys.IoError { .. } => { fail UpdateError.Invalid }
+        std.sys.Nonzero { .. } => { fail UpdateError.Invalid }
+    }
+}
+
+pub fn current_executable_path() -> Option<str> needs { UpdatesSys } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let cap: u32 = 4096u32
+    let buf: Vec<u8> = Vec.filled<u8>(cap.to_u64(), 0u8)
+    let size = U32Out { val: cap }
+    let rc = UpdatesSys.ns_get_executable_path(mut buf.view_of_mut(), mut size)
+    if rc != 0i32 {
+        if size.val == 0u32 || size.val > 65536u32 { return .None }
+        buf = Vec.filled<u8>(size.val.to_u64(), 0u8)
+        let rc2 = UpdatesSys.ns_get_executable_path(mut buf.view_of_mut(), mut size)
+        if rc2 != 0i32 { return .None }
+    }
+    let len: u64 = 0u64
+    while len < buf.len() && buf[len] != 0u8 {
+        len += 1u64
+    }
+    if len == 0u64 { return .None }
+    let path = try {
+        std.text.from_utf8_slice(buf.view_of()[0u64..len])?
+    } catch {
+        std.Malformed { .. } => { return .None }
+    }
+    .Some(std.path.normalize(path))
+}
+
+pub fn bundle_path_from_executable(exe_path: str) -> Option<str> {
+    let norm = std.path.normalize(exe_path)
+    let macos_dir = try {
+        std.path.parent(norm)?
+    } catch {
+        std.NotFound { .. } => { return .None }
+    }
+    let contents_dir = try {
+        std.path.parent(macos_dir)?
+    } catch {
+        std.NotFound { .. } => { return .None }
+    }
+    let app_dir = try {
+        std.path.parent(contents_dir)?
+    } catch {
+        std.NotFound { .. } => { return .None }
+    }
+    let macos_name = try {
+        std.path.file_name(macos_dir)?
+    } catch {
+        std.NotFound { .. } => ""
+    }
+    let contents_name = try {
+        std.path.file_name(contents_dir)?
+    } catch {
+        std.NotFound { .. } => ""
+    }
+    if macos_name == "MacOS" && contents_name == "Contents" && app_dir.ends_with(".app") {
+        return .Some(app_dir)
+    }
+    .None
+}
+
+priv fn json_string_field(root: std.json.Value, key: str) -> str {
+    let .Some(v) = root.get_view(key) else { return "" }
+    v.as_str() ?? ""
+}
+
+priv fn json_bool_field(root: std.json.Value, key: str) -> bool {
+    let .Some(v) = root.get_view(key) else { return false }
+    v.as_bool() ?? false
+}
+
+pub fn read_info_plist(plist_path: str) -> MacBundleInfo needs { std.sys.Process } fails { UpdateError } {
+    if !(std.os.target() is .MacOs) { fail UpdateError.Invalid }
+    let json_text = run_capture_stdout("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist_path.clone()])?
+    let root = try {
+        std.json.Value.parse(json_text)?
+    } catch {
+        std.json.Bad { .. } => { fail UpdateError.Invalid }
+    }
+    let bundle_id = json_string_field(root, "CFBundleIdentifier")
+    let executable = json_string_field(root, "CFBundleExecutable")
+    let bundle_version = json_string_field(root, "CFBundleVersion")
+    let build = try {
+        std.num.parse_u64(bundle_version)?
+    } catch {
+        std.Malformed { .. } => 0u64
+        std.Overflow { .. } => 0u64
+    }
+    let version = json_string_field(root, "CFBundleShortVersionString")
+    let minimum_os = json_string_field(root, "LSMinimumSystemVersion")
+    let release = json_bool_field(root, "BLRelease")
+    MacBundleInfo {
+        app_path: ""
+        bundle_id
+        executable
+        bundle_version
+        build
+        version
+        minimum_os
+        release
+    }
+}
+
+pub fn current_bundle_info() -> Option<MacBundleInfo> needs { std.sys.Process, UpdatesSys } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let .Some(exe) = current_executable_path() else { return .None }
+    let .Some(app_path) = bundle_path_from_executable(exe) else { return .None }
+    let plist_path = std.path.join(std.path.join(app_path, "Contents"), "Info.plist")
+    let info = try {
+        read_info_plist(plist_path)?
+    } catch {
+        UpdateError.Invalid => { return .None }
+        UpdateError.Incompatible => { return .None }
+        UpdateError.Install => { return .None }
+    }
+    info.app_path = app_path
+    .Some(move info)
+}
+
+pub fn macos_version() -> Option<str> needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return .None }
+    let raw = try {
+        run_capture_stdout("/usr/bin/sw_vers", ["-productVersion"])?
+    } catch {
+        UpdateError.Invalid => { return .None }
+        UpdateError.Incompatible => { return .None }
+        UpdateError.Install => { return .None }
+    }
+    let v = raw.trim()
+    if !is_os_version(v) { return .None }
+    .Some(v)
+}
+
+pub fn is_translocated_path(path: str) -> bool {
+    path.contains("/AppTranslocation/") || path.ends_with("/AppTranslocation")
+}
+
+pub fn is_macos_writable(app_path: str) -> bool needs { UpdatesSys } {
+    if !(std.os.target() is .MacOs) { return false }
+    if app_path.is_empty() || is_translocated_path(app_path) { return false }
+    let parent = try {
+        std.path.parent(app_path)?
+    } catch {
+        std.NotFound { .. } => { return false }
+    }
+    posix_access(app_path, POSIX_W_OK) &&
+        posix_access(parent, POSIX_W_OK)
+}
+
+priv fn cleanup_dir_quiet(path: str) needs { std.os.Libc } {
+    if path.is_empty() { return }
+    let _ = try {
+        std.os.remove_all(path)?
+    } catch {
+        std.os.Errno { .. } => ()
+    }
+}
+
+priv fn is_real_directory(path: str) -> bool needs { std.os.Libc } {
+    let st = try {
+        std.os.lstat(path)?
+    } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    (std.sys.stat_mode(st) & POSIX_S_IFMT) == POSIX_S_IFDIR
+}
+
+priv fn verify_staged_bundle(candidate: str, release: Release, requirement: str) needs { std.sys.Process, std.os.Libc } fails { UpdateError } {
+    if !is_real_directory(candidate) { fail UpdateError.Invalid }
+    run_silent("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=$requirement", candidate.clone()])?
+    let plist_path = std.path.join(std.path.join(candidate, "Contents"), "Info.plist")
+    let info = read_info_plist(plist_path)?
+    let expected_min = ""
+    for item in release.artifacts {
+        if item.kind == "app-zip" {
+            expected_min = item.minimum_os.clone()
+            break
+        }
+    }
+    if expected_min.is_empty() ||
+        info.bundle_id != APP_ID ||
+        info.executable != "Bloodletter" ||
+        info.bundle_version != "${release.build}" ||
+        info.version != release.version ||
+        info.minimum_os != expected_min {
+        fail UpdateError.Invalid
+    }
+    let bin = std.path.join(std.path.join(std.path.join(candidate, "Contents"), "MacOS"), "Bloodletter")
+    run_silent("/usr/bin/lipo", [bin, "-verify_arch", "arm64"])?
+}
+
+priv fn macos_swap(a: str, b: str) needs { UpdatesSys } fails { UpdateError } {
+    if std.os.target() is .MacOs {
+        provide { std.mem.Arena } {
+            try {
+                let ca = std.ffi.CStr.from_str(a)?
+                let cb = std.ffi.CStr.from_str(b)?
+                let _ = UpdatesSys.renamex_np(ca, cb, RENAME_SWAP)?
+            } catch {
+                std.Malformed { .. } => { fail UpdateError.Install }
+                std.os.Errno { .. } => { fail UpdateError.Install }
+            }
+        }
+    } else {
+        fail UpdateError.Install
+    }
+}
+
+pub linear struct StagedMacUpdate {
+    priv directory: str
+    priv app: str
+    priv candidate: str
+    priv release: Release
+    priv requirement: str
+    priv active: bool
+}
+
+pub fn StagedMacUpdate.stage(
+    app: str,
+    release: Release,
+    archive: [u8],
+    requirement: str = DEVELOPER_ID_REQUIREMENT,
+) -> StagedMacUpdate needs { std.sys.Process, std.sys.Fs, std.os.Libc } fails { UpdateError } {
+    if !(std.os.target() is .MacOs) { fail UpdateError.Install }
+    let has_zip = false
+    for item in release.artifacts {
+        if item.kind == "app-zip" {
+            item.verify(archive)?
+            has_zip = true
+            break
+        }
+    }
+    if !has_zip { fail UpdateError.Invalid }
+
+    let parent = try {
+        std.path.parent(app)?
+    } catch {
+        std.NotFound { .. } => { fail UpdateError.Install }
+    }
+    let directory = try {
+        std.os.temp_dir(parent, "bloodletter-update")?
+    } catch {
+        std.os.Errno { .. } => { fail UpdateError.Install }
+    }
+    let zip_file = std.path.join(directory, "download.zip")
+    let candidate = std.path.join(directory, "Bloodletter.app")
+
+    let staged_ok = try {
+        try {
+            std.sys.Fs.write(zip_file, archive.to_vec())?
+        } catch {
+            std.sys.IoError { .. } => { fail UpdateError.Install }
+        }
+        run_silent("/usr/bin/ditto", ["-x", "-k", zip_file.clone(), directory.clone()])?
+        try {
+            std.os.unlink(zip_file)?
+        } catch {
+            std.os.Errno { .. } => { fail UpdateError.Install }
+        }
+        verify_staged_bundle(candidate, release, requirement)?
+        true
+    } catch {
+        UpdateError.Invalid => {
+            cleanup_dir_quiet(directory)
+            fail UpdateError.Invalid
+        }
+        UpdateError.Incompatible => {
+            cleanup_dir_quiet(directory)
+            fail UpdateError.Incompatible
+        }
+        UpdateError.Install => {
+            cleanup_dir_quiet(directory)
+            fail UpdateError.Install
+        }
+    }
+    let _ = staged_ok
+    StagedMacUpdate {
+        directory
+        app: app.clone()
+        candidate
+        release: release.clone()
+        requirement: requirement.clone()
+        active: true
+    }
+}
+
+// Never delete the running app first. The old bundle remains available
+// for rollback until Launch Services has accepted the replacement.
+pub fn StagedMacUpdate.install(
+    mut s: StagedMacUpdate,
+    current_build: u64,
+    reopen_paths: Option<Vec<str>>,
+) needs { std.sys.Process, std.os.Libc, UpdatesSys } fails { UpdateError } {
+    if !s.active { fail UpdateError.Install }
+    verify_staged_bundle(s.candidate, s.release, s.requirement)?
+    let installed_plist = std.path.join(std.path.join(s.app, "Contents"), "Info.plist")
+    let info = read_info_plist(installed_plist)?
+    if info.bundle_version != "$current_build" || current_build >= s.release.build || info.bundle_id != APP_ID {
+        fail UpdateError.Invalid
+    }
+    macos_swap(s.candidate, s.app)?
+    if reopen_paths is .Some(paths) {
+        let open_args: Vec<str> = ["-n", s.app.clone(), "--args"]
+        for p in paths {
+            open_args.push(p.clone())
+        }
+        try {
+            run_silent("/usr/bin/open", open_args)?
+        } catch {
+            UpdateError.Invalid => {
+                let _ = try { macos_swap(s.candidate, s.app)? } catch { _ => () }
+                fail UpdateError.Install
+            }
+            UpdateError.Incompatible => {
+                let _ = try { macos_swap(s.candidate, s.app)? } catch { _ => () }
+                fail UpdateError.Install
+            }
+            UpdateError.Install => {
+                let _ = try { macos_swap(s.candidate, s.app)? } catch { _ => () }
+                fail UpdateError.Install
+            }
+        }
+    }
+    cleanup_dir_quiet(s.directory)
+    s.active = false
+}
+
+pub fn StagedMacUpdate.close(move s: StagedMacUpdate) needs { std.os.Libc } {
+    let StagedMacUpdate { directory, app: _, candidate: _, release: _, requirement: _, active } = move s
+    if active {
+        cleanup_dir_quiet(directory)
+    }
+}

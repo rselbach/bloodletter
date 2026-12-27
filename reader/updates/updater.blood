@@ -1,0 +1,423 @@
+namespace updates
+
+pub const INITIAL_CHECK_DELAY_NS: u64 = 10_000_000_000u64
+pub const CHECK_INTERVAL_NS: u64 = 3_600_000_000_000u64
+
+@derive(Copy, Eq, Show)
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    Current,
+    Downloading(i32),
+    Ready,
+    Manual,
+    Incompatible,
+    Failed,
+    InstallFailed,
+    RestartFailed,
+}
+
+pub struct Updater {
+    pub status: UpdateStatus
+    pub version: str
+    pub build: u64
+    pub notes_url: str
+    pub download_url: str
+    pub next_check: u64
+    pub restart: bool
+    pub deferred: bool
+    pub manual_check: bool
+    priv current_version: str
+    priv current_build: u64
+    priv production: bool
+    priv app_path: str
+    priv os_version: str
+    priv transfer: Transfer
+    priv pending_release: Option<Release>
+    priv staged_mac: Option<StagedMacUpdate>
+    priv linux_archive: Vec<u8>
+}
+
+pub fn Updater.new(current_version: str, current_build: u64) -> Updater {
+    Updater {
+        status: .Idle
+        version: ""
+        build: 0u64
+        notes_url: ""
+        download_url: ""
+        next_check: 0u64
+        restart: false
+        deferred: false
+        manual_check: false
+        current_version: current_version.clone()
+        current_build
+        production: false
+        app_path: ""
+        os_version: ""
+        transfer: Transfer.new()
+        pending_release: .None
+        staged_mac: .None
+        linux_archive: []
+    }
+}
+
+pub fn Updater.start(mut u: Updater, now_ns: u64) needs { std.sys.Process, UpdatesSys } {
+    if std.os.target() is .MacOs {
+        if current_bundle_info() is .Some(info) {
+            u.app_path = info.app_path.clone()
+            u.production = info.release
+            if u.current_build == 0u64 && info.build > 0u64 {
+                u.current_build = info.build
+            }
+            if (u.current_version.is_empty() || u.current_version == "development") && !info.version.is_empty() {
+                u.current_version = info.version.clone()
+            }
+        }
+        u.os_version = macos_version() ?? ""
+        if u.production {
+            u.next_check = now_ns + INITIAL_CHECK_DELAY_NS
+        }
+    } else if std.os.target() is .Linux {
+        if is_stable_version(u.current_version, u.current_build) {
+            u.production = true
+            u.next_check = now_ns + INITIAL_CHECK_DELAY_NS
+        }
+    }
+}
+
+priv fn Updater.clear_staged(mut u: Updater) needs { std.os.Libc } {
+    match std.Option.take(mut u.staged_mac) {
+        .Some(s) => StagedMacUpdate.close(move s)
+        .None => ()
+    }
+    u.linux_archive.clear()
+    u.pending_release = .None
+}
+
+pub fn Updater.check(mut u: Updater, now_ns: u64, manual: bool) needs { std.sys.Process, std.os.Libc } {
+    if manual { u.manual_check = true }
+    if u.status is .Checking | .Downloading(_) | .Ready | .RestartFailed { return }
+    if u.next_check != 0u64 { u.next_check = now_ns + CHECK_INTERVAL_NS }
+    u.clear_staged()
+    u.version = ""
+    u.build = 0u64
+    u.notes_url = ""
+    u.download_url = ""
+    u.deferred = false
+    u.restart = false
+    u.manual_check = manual
+    if u.transfer.start(FEED_URL, FEED_LIMIT, .None) {
+        u.status = .Checking
+    } else {
+        u.status = if manual { .Failed } else { .Idle }
+    }
+}
+
+priv fn Updater.handle_feed_bytes(mut u: Updater, bytes: [u8]) needs { std.sys.Process, std.sys.Env, std.os.Libc, UpdatesSys } {
+    let release = try {
+        open_feed(bytes)?
+    } catch {
+        UpdateError.Invalid => {
+            u.status = if u.manual_check { .Failed } else { .Idle }
+            return
+        }
+        UpdateError.Incompatible => {
+            u.status = .Incompatible
+            return
+        }
+        UpdateError.Install => {
+            u.status = if u.manual_check { .Failed } else { .Idle }
+            return
+        }
+    }
+
+    if std.os.target() is .MacOs {
+        let os_ver = if !u.os_version.is_empty() { u.os_version.clone() } else { macos_version() ?? "" }
+        let writable = u.production && !u.app_path.is_empty() && is_macos_writable(u.app_path)
+        let candidate = try {
+            release.macos_candidate(u.current_build, os_ver, writable)?
+        } catch {
+            UpdateError.Incompatible => {
+                u.status = .Incompatible
+                return
+            }
+            UpdateError.Invalid => {
+                u.status = if u.manual_check { .Failed } else { .Idle }
+                return
+            }
+            UpdateError.Install => {
+                u.status = if u.manual_check { .Failed } else { .Idle }
+                return
+            }
+        }
+        let .Some(item) = candidate else {
+            u.status = .Current
+            return
+        }
+        u.version = release.version.clone()
+        u.build = release.build
+        u.notes_url = release.notes_url.clone()
+        u.download_url = macos_download_url(release.version, "dmg")
+        if item.kind != "app-zip" {
+            u.status = .Manual
+            return
+        }
+        u.pending_release = .Some(move release)
+        if u.transfer.start(item.url, item.size, .Some(item.sha256)) {
+            u.status = .Downloading(0i32)
+        } else {
+            u.pending_release = .None
+            u.status = .Failed
+        }
+    } else if std.os.target() is .Linux {
+        let arch = host_linux_arch()
+        let candidate = try {
+            release.linux_candidate(u.current_build, arch)?
+        } catch {
+            UpdateError.Incompatible => {
+                u.status = .Incompatible
+                return
+            }
+            UpdateError.Invalid => {
+                u.status = if u.manual_check { .Failed } else { .Idle }
+                return
+            }
+            UpdateError.Install => {
+                u.status = if u.manual_check { .Failed } else { .Idle }
+                return
+            }
+        }
+        let .Some(item) = candidate else {
+            u.status = .Current
+            return
+        }
+        u.version = release.version.clone()
+        u.build = release.build
+        u.notes_url = release.notes_url.clone()
+        u.download_url = item.url.clone()
+        if !is_stable_version(u.current_version, u.current_build) || !is_linux_local_install() {
+            u.status = .Manual
+            return
+        }
+        u.pending_release = .Some(move release)
+        if u.transfer.start(item.url, item.size, .Some(item.sha256)) {
+            u.status = .Downloading(0i32)
+        } else {
+            u.pending_release = .None
+            u.status = .Failed
+        }
+    } else {
+        u.status = .Incompatible
+    }
+}
+
+priv fn Updater.handle_archive_bytes(mut u: Updater, move bytes: Vec<u8>) needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if std.os.target() is .MacOs {
+        let .Some(release) = std.Option.take(mut u.pending_release) else {
+            u.status = .Failed
+            return
+        }
+        let staged: Option<StagedMacUpdate> = try {
+            .Some(StagedMacUpdate.stage(u.app_path, release, bytes.view_of())?)
+        } catch {
+            UpdateError.Invalid => .None
+            UpdateError.Incompatible => .None
+            UpdateError.Install => .None
+        }
+        match move staged {
+            .Some(s) => {
+                match std.mem.replace(mut u.staged_mac, .Some(move s)) {
+                    .Some(old) => StagedMacUpdate.close(move old)
+                    .None => ()
+                }
+                u.status = .Ready
+            }
+            .None => {
+                u.status = .Failed
+            }
+        }
+    } else if std.os.target() is .Linux {
+        u.pending_release = .None
+        u.linux_archive = move bytes
+        u.status = .Ready
+    } else {
+        u.status = .Failed
+    }
+}
+
+pub fn Updater.poll(mut u: Updater, now_ns: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc, UpdatesSys } {
+    if !(u.status is .Checking | .Downloading(_)) {
+        if u.next_check != 0u64 && now_ns >= u.next_check && !(u.status is .Ready | .RestartFailed) {
+            u.check(now_ns, false)
+        }
+        return
+    }
+    match u.transfer.poll() {
+        .Pending => {
+            if u.status is .Downloading(_) {
+                u.status = .Downloading(u.transfer.progress())
+            }
+        }
+        .Failed => {
+            u.status = if u.manual_check || u.pending_release.is_some() { .Failed } else { .Idle }
+            u.pending_release = .None
+        }
+        .Done => {
+            let bytes = u.transfer.take_bytes()
+            if u.status is .Checking {
+                u.handle_feed_bytes(bytes.view_of())
+            } else {
+                u.handle_archive_bytes(move bytes)
+            }
+        }
+        .Idle => ()
+    }
+}
+
+pub fn status_badge(status: UpdateStatus, deferred: bool, manual_check: bool) -> str {
+    match status {
+        .Idle => ""
+        .Checking => if manual_check { "Checking…" } else { "" }
+        .Current => if manual_check { "Up to date" } else { "" }
+        .Downloading(n) => "Downloading $n%"
+        .Ready => if deferred { "Installs on quit" } else { "Update ready" }
+        .Manual => "Update available"
+        .Incompatible => if std.os.target() is .MacOs { "Newer macOS needed" } else { "Update incompatible" }
+        .Failed => "Update failed"
+        .InstallFailed => "Update failed"
+        .RestartFailed => "Restart failed"
+    }
+}
+
+pub fn status_detail(status: UpdateStatus, version: str, deferred: bool) -> str {
+    match status {
+        .Idle | .Checking => "Looking for a new version of Blood Letter."
+        .Current => "You have the latest version of Blood Letter."
+        .Downloading(_) => "Blood Letter $version"
+        .Ready => if deferred {
+            "The update will install when you quit."
+        } else {
+            "Restart now or keep working until you quit."
+        }
+        .Manual => "This copy can’t update in place."
+        .Incompatible => if std.os.target() is .MacOs {
+            "This update requires a newer version of macOS."
+        } else {
+            "This update is not compatible with this system."
+        }
+        .Failed | .InstallFailed => "Blood Letter couldn’t complete the update. Your copy is unchanged."
+        .RestartFailed => "Blood Letter installed the update, but couldn’t restart automatically."
+    }
+}
+
+pub fn Updater.badge(u: Updater) -> str {
+    status_badge(u.status, u.deferred, u.manual_check)
+}
+
+pub fn Updater.detail(u: Updater) -> str {
+    status_detail(u.status, u.version, u.deferred)
+}
+
+pub fn Updater.defer_install(mut u: Updater) {
+    if u.status == .Ready {
+        u.deferred = true
+        u.restart = false
+    }
+}
+
+pub fn Updater.dismiss(mut u: Updater) {
+    if u.status is .Current | .Failed | .InstallFailed | .Incompatible {
+        u.status = .Idle
+        u.manual_check = false
+    }
+}
+
+// Called only once all windows have approved closing.
+// If `reopen_paths` is `.Some(paths)`, launches the replacement with those files.
+// Returns `true` when the caller may finish quitting.
+pub fn Updater.install(mut u: Updater, reopen_paths: Option<Vec<str>>) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.ProcSys, UpdatesSys } {
+    if u.status != .Ready { return true }
+    if std.os.target() is .MacOs {
+        let .Some(staged) = std.Option.take(mut u.staged_mac) else {
+            return reopen_paths.is_none()
+        }
+        let ok = try {
+            staged.install(u.current_build, reopen_paths)?
+            true
+        } catch {
+            UpdateError.Invalid => false
+            UpdateError.Incompatible => false
+            UpdateError.Install => false
+        }
+        StagedMacUpdate.close(move staged)
+        if !ok {
+            u.deferred = false
+            u.restart = false
+            u.status = .InstallFailed
+            u.next_check = 0u64
+            return false
+        }
+        true
+    } else if std.os.target() is .Linux {
+        let archive = std.mem.take(mut u.linux_archive)
+        let expected = "${release_label(u.version, u.build)}\n"
+        if !linux_install(archive.view_of(), expected) {
+            u.deferred = false
+            u.restart = false
+            u.status = .InstallFailed
+            u.next_check = 0u64
+            return false
+        }
+        if reopen_paths is .Some(paths) {
+            linux_restart(paths)
+            // A successful exec replaces the process and never returns.
+            u.status = .RestartFailed
+            u.next_check = 0u64
+            return false
+        }
+        true
+    } else {
+        true
+    }
+}
+
+pub fn Updater.install_and_restart(mut u: Updater, reopen_paths: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.ProcSys, UpdatesSys } {
+    if u.restart {
+        u.install(.Some(reopen_paths.clone()))
+    } else {
+        u.install(.None)
+    }
+}
+
+pub fn Updater.stop(mut u: Updater) needs { std.sys.Process, std.os.Libc } {
+    u.transfer.cancel()
+    u.clear_staged()
+}
+
+pub fn Updater.close(move u: Updater) needs { std.sys.Process, std.os.Libc } {
+    let Updater {
+        status: _,
+        version: _,
+        build: _,
+        notes_url: _,
+        download_url: _,
+        next_check: _,
+        restart: _,
+        deferred: _,
+        manual_check: _,
+        current_version: _,
+        current_build: _,
+        production: _,
+        app_path: _,
+        os_version: _,
+        transfer,
+        pending_release: _,
+        staged_mac,
+        linux_archive: _,
+    } = move u
+    Transfer.close(move transfer)
+    match move staged_mac {
+        .Some(s) => StagedMacUpdate.close(move s)
+        .None => ()
+    }
+}

@@ -1,11 +1,13 @@
 # Blood Letter
 
-Blood Letter is a Markdown editor and reader for macOS and Linux. Both share
-Blood packages for GitHub-flavored Markdown analysis, syntax highlighting,
-document rules ([reader/core](reader/core)), and per-document SQLite view
-settings ([reader/viewstate](reader/viewstate)), while keeping native UI and OS
-integration platform-specific. The database stores file paths and view settings.
-Document text and unsaved edits stay out of it.
+Blood Letter is a Markdown editor and reader for macOS and Linux built from a
+shared Blood codebase: GitHub-flavored Markdown analysis, syntax highlighting,
+and document rules ([reader/core](reader/core)), per-document SQLite view
+settings ([reader/viewstate](reader/viewstate)), signed self-updates
+([reader/updates](reader/updates)), and the cross-platform UI
+([reader/app](reader/app)), with thin native OS integration shims on macOS and
+Linux. The database stores file paths and view settings. Document text and
+unsaved edits stay out of it.
 
 ## Linux editor and reader
 
@@ -43,7 +45,7 @@ sha256sum -c "${archive}.sha256" &&
 ```
 
 The archives are built on Ubuntu 24.04 and bundle wgpu-native. You need
-the Wayland and X11 libraries, GLib/GIO, SQLite 3, OpenSSL 3, HarfBuzz, FreeType,
+the Wayland and X11 libraries, GLib/GIO, SQLite 3, HarfBuzz, FreeType,
 Fontconfig, fonts, a Vulkan driver and a desktop portal for file dialogs.
 Updates use `curl` and GNU tar.
 The installer puts the app under `~/.local` and adds a desktop entry and a
@@ -77,7 +79,7 @@ install the development packages for Blood's Wayland and X11 backends.
 ```sh
 sudo apt install make curl clang lld libwayland-dev wayland-protocols libxkbcommon-dev libxcb1-dev \
   libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libsqlite3-dev \
-  fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev libssl-dev xdg-desktop-portal
+  fonts-liberation mesa-vulkan-drivers xdg-utils libglib2.0-dev xdg-desktop-portal
 ```
 
 On Ubuntu 24.04, use `clang-19 lld-19` in the command above and run
@@ -188,7 +190,7 @@ visibility and zoom. The database lives at `$XDG_STATE_HOME/bloodletter/state.sq
 for the first time after upgrading, Blood Letter imports its old JSON settings
 and leaves the original file in place.
 
-Run `make test` to test the reader and the original Blood package.
+Run `make test` to run all Blood workspace, updater, and app tests.
 
 ## macOS editor and reader
 
@@ -199,14 +201,15 @@ asset compiler for the light and dark app icons. The app runs on macOS 15 or
 later. From this directory, build the locally signed app and open the sample.
 
 ```sh
-blood pkg fetch
 make
 open -a "${PWD}/Blood Letter.app" "${PWD}/examples/After hours.md"
 ```
 
-For development, run `blood run bloodletter.main -- "examples/After hours.md"` or omit the file
-to start with a blank document. Run `make test` for the document, parser,
-SQLite state and update tests.
+The first build downloads and verifies the pinned Blood UI sources for the
+[reader workspace](reader/workspace.blood) in `reader/pkg`. For development,
+run `make reader-deps && (cd reader && blood run reader.main -- "../examples/After hours.md")`
+or omit the file to start with a blank document. Run `make test` for the
+document, parser, SQLite viewstate, updater, and app tests.
 
 ### Use
 
@@ -216,7 +219,7 @@ pass one or more existing files, for example `bl README.md "examples/After hours
 
 - Press ⌘1, ⌘2, or ⌘3 for Edit, Split, or Read. Use the outline to jump to a heading.
 - Press ⌘N or ⌘T for a new tab and ⇧⌘N for a separate window. Drag a tab out
-  to make a window, or choose Window → Merge All Windows to bring them together.
+  to make a window, or choose File → Merge Windows to bring them together.
 - Press ⌘O to open one or more files. Opening a file that's already open selects its tab.
 - Press ⌘S to save, ⇧⌘S to save under a new name, or ⌘W to close the current tab.
 - Use Aa to change text size. Press ⌘0 to reset it.
@@ -233,15 +236,16 @@ in the source pane to change task checkboxes.
 ### Updates
 
 Stable releases check for updates ten seconds after launch and hourly while
-open. You can also choose **Blood Letter → Check for Updates…**. Click **Update
+open. You can also choose **File → Check for Updates…**. Click **Update
 ready** in the status bar to see release notes or restart. If you keep working,
 Blood Letter installs the verified update on the next normal quit. Canceling a
 save prompt cancels the restart or quit and leaves the update ready.
 
-The updater checks the signed feed, ZIP size and SHA-256, then verifies the
-app's identity, version, architecture, Developer ID and notarization before
-replacing the bundle. A read-only copy offers the DMG instead. Local builds
-and prereleases only check manually and never replace themselves.
+The shared Blood updater checks the signed feed, ZIP size and SHA-256, then
+verifies the app's identity, version, architecture, Developer ID and
+notarization before replacing the bundle. A read-only copy offers the DMG
+instead. Local builds and prereleases only check manually and never replace
+themselves.
 
 ## Release
 
@@ -252,11 +256,10 @@ A tag such as `v0.2.0-rc.1` creates a prerelease.
 
 The [release workflow](.github/workflows/release.yml) tests and builds each
 target on a native runner. It installs each Linux archive into a temporary
-directory and checks the desktop entry, bundled renderer, launcher and
-atomic update. It builds each package from that archive and verifies the
-packaged executable's version. Only the Linux tarballs go into the signed
-feed alongside the macOS downloads. Both platforms use the Actions run number
-to order updates.
+directory and checks the desktop entry, bundled renderer, and launcher. It
+builds each package from that archive and verifies the packaged executable's
+version. Only the Linux tarballs go into the signed feed alongside the macOS
+downloads. Both platforms use the Actions run number to order updates.
 All three builds must pass before publication.
 
 On macOS the app uses the numeric part of the tag as its version.
@@ -265,6 +268,7 @@ verifies the packaged copies.
 Stable tags also publish [update.json](https://rselbach.github.io/bloodletter/update.json)
 through GitHub Pages after checking the published downloads for both platforms.
 Keep the Apple credentials and `SPARKLE_EDDSA_PRIVATE_KEY` in the tag-restricted
-`release` environment. The signing tool checks that the Ed25519 key matches
-the public key in `updates/Feed.swift`. Keep the same public key in
-`reader/app/updates.c` and preserve increasing workflow run numbers across releases.
+`release` environment. The Blood feed signing tool (`updates.main`) checks that
+the Ed25519 key matches the single pinned public key in
+`reader/updates/feed.blood`. Preserve increasing workflow run numbers across
+releases.

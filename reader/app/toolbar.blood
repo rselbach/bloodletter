@@ -83,6 +83,8 @@ priv fn outline_button(mut v: ui.View<Msg>, active: bool, wide: bool) {
     v.describe_click_label("Outline")
 }
 
+const MAC_TRAFFIC_INSET: f32 = 76.0
+
 fn toolbar_margin(width: f32) -> f32 {
     if width >= 640.0 { 12.0 } else if width <= 430.0 { 5.0 } else { 8.0 }
 }
@@ -93,10 +95,13 @@ fn toolbar(a: Reader, mut v: ui.View<Msg>) {
     let wide = v.width() >= 640.0
     let compact = v.width() <= 430.0
     let margin = toolbar_margin(v.width())
-    let pad = ui.Insets { left: margin, right: margin }
+    let mac_top = a.native_menu && a.tabs.len() == 1
+    let left_pad = if mac_top { MAC_TRAFFIC_INSET } else { margin }
+    let pad = ui.Insets { left: left_pad, right: margin }
     let style = v.style(ui.Style { bg: .Some(rgb(TOOL_BG)) })
     if a.sizing {
-        v.row("size", ui.Box { h: .Fixed(BAR - 1.0), gap: 6.0, align: .Center, justify: .Center, style }) { mut v =>
+        let size_pad = if mac_top { ui.Insets { left: MAC_TRAFFIC_INSET, right: MAC_TRAFFIC_INSET } } else { ui.Insets.zero() }
+        v.row("size", ui.Box { h: .Fixed(BAR - 1.0), pad: size_pad, gap: 6.0, align: .Center, justify: .Center, style }) { mut v =>
             tool_button(mut v, "−", 36.0, TOOL_INK, .Size(-10))
             tool_button(mut v, "${a.tab().zoom}%", 56.0, TOOL_INK, .Size(0))
             tool_button(mut v, "+", 36.0, TOOL_INK, .Size(10))
@@ -104,8 +109,10 @@ fn toolbar(a: Reader, mut v: ui.View<Msg>) {
         }
     } else {
         v.row("tools", ui.Box { h: .Fixed(BAR - 1.0), pad, align: .Center, style }) { mut v =>
-            file_button(mut v, wide, compact, a.prompt is .Files)
-            divider(mut v, "file-divider", if wide { 28.0 } else { 13.0 })
+            if !a.native_menu {
+                file_button(mut v, wide, compact, a.prompt is .Files)
+                divider(mut v, "file-divider", if wide { 28.0 } else { 13.0 })
+            }
             let width = if wide { 78.0 } else if compact { 48.0 } else { 66.0 }
             for mode in [viewstate.Mode.Edit, .Split, .Read] {
                 mode_button(mut v, mode, a.tab().mode == mode, width)

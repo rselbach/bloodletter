@@ -1,0 +1,563 @@
+namespace updates
+
+pub const MAX_REDIRECTS: u64 = 5u64
+const HEADER_LIMIT: u64 = 32768u64
+const MAX_CONTINUE_HEADERS: u64 = 8u64
+const POLL_READ_BUDGET: u64 = 64u64
+
+@derive(Copy, Eq, Show)
+pub enum TransferPoll {
+    Idle,
+    Pending,
+    Done,
+    Failed,
+}
+
+@derive(Copy, Eq)
+priv enum TransferPhase {
+    Idle,
+    ReadingHeaders,
+    ReadingBody,
+    WaitingExit,
+    Done,
+    Failed,
+}
+
+@derive(Eq)
+pub enum ParsedHeaders {
+    Incomplete,
+    Continue { consumed: u64 },
+    Ok { consumed: u64 },
+    Redirect { location: str },
+    Invalid,
+}
+
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 'A' && b <= 'Z' { b + 32u8 } else { b }
+}
+
+priv fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if ascii_lower_byte(a.byte(i)) != ascii_lower_byte(b.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn is_allowed_redirect_host(host: str) -> bool {
+    ascii_eq_ignore_case(host, "github.com") ||
+        ascii_eq_ignore_case(host, "release-assets.githubusercontent.com") ||
+        ascii_eq_ignore_case(host, "objects.githubusercontent.com")
+}
+
+priv fn has_control_or_space(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= 32u8 || b == 127u8 { return true }
+    }
+    false
+}
+
+// Validates an HTTPS redirect target against GitHub's release asset hosts.
+// Rejects non-HTTPS schemes, userinfo (@), custom ports (:), whitespace/controls,
+// and any host outside the exact allowlist.
+pub fn validate_redirect_url(url: str) -> bool {
+    if !url.starts_with("https://") || has_control_or_space(url) { return false }
+    let rest: view str = url[8u64..url.len()]
+    if rest.is_empty() { return false }
+    let end: u64 = rest.len()
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if b == '/' || b == '?' || b == '#' {
+            end = i
+            break
+        }
+    }
+    if end == 0u64 { return false }
+    let authority: view str = rest[0u64..end]
+    for i in 0..authority.len() {
+        let b = authority.byte(i)
+        if b == '@' || b == ':' { return false }
+    }
+    is_allowed_redirect_host(authority.to_owned())
+}
+
+pub fn validate_request_url(url: str) -> bool {
+    if !url.starts_with("https://") || has_control_or_space(url) { return false }
+    url.len() > 8u64
+}
+
+priv fn find_header_end(buf: [u8]) -> Option<u64> {
+    if buf.len() < 4u64 { return .None }
+    for i in 0..(buf.len() - 3u64) {
+        if buf[i] == 13u8 && buf[i + 1u64] == 10u8 &&
+            buf[i + 2u64] == 13u8 && buf[i + 3u64] == 10u8 {
+            return .Some(i + 4u64)
+        }
+    }
+    .None
+}
+
+priv fn parse_status_code(line: str) -> Option<u64> {
+    if !line.starts_with("HTTP/") { return .None }
+    let space = try {
+        line.find(" ")?
+    } catch {
+        std.NotFound { .. } => { return .None }
+    }
+    let start = space + 1u64
+    if start + 3u64 > line.len() { return .None }
+    let code_str: view str = line[start..(start + 3u64)]
+    if !all_ascii_digits(code_str.to_owned()) { return .None }
+    if start + 3u64 < line.len() {
+        let next = line.byte(start + 3u64)
+        if next != ' ' && next != '\r' { return .None }
+    }
+    try {
+        .Some(std.num.parse_u64(code_str.to_owned())?)
+    } catch {
+        std.Malformed { .. } => .None
+        std.Overflow { .. } => .None
+    }
+}
+
+pub fn parse_http_headers(buf: [u8], allow_redirects: bool) -> ParsedHeaders {
+    let .Some(end) = find_header_end(buf) else {
+        if buf.len() > HEADER_LIMIT { return .Invalid }
+        return .Incomplete
+    }
+    if end > HEADER_LIMIT { return .Invalid }
+    let header_text = try {
+        std.text.from_utf8_slice(buf[0u64..(end - 4u64)])?
+    } catch {
+        std.Malformed { .. } => { return .Invalid }
+    }
+    let lines = header_text.split("\r\n")
+    if lines.is_empty() { return .Invalid }
+    let .Some(code) = parse_status_code(lines[0u64]) else { return .Invalid }
+    if code >= 100u64 && code < 200u64 {
+        return .Continue { consumed: end }
+    }
+    if code == 200u64 {
+        return .Ok { consumed: end }
+    }
+    if code == 301u64 || code == 302u64 || code == 303u64 || code == 307u64 || code == 308u64 {
+        if !allow_redirects { return .Invalid }
+        let location = ""
+        for i in 1u64..lines.len() {
+            let line = lines[i]
+            let colon = try {
+                line.find(":")?
+            } catch {
+                std.NotFound { .. } => { continue }
+            }
+            let name = line[0u64..colon]
+            if ascii_eq_ignore_case(name, "location") {
+                location = line[(colon + 1u64)..line.len()].trim()
+                break
+            }
+        }
+        if !validate_redirect_url(location) { return .Invalid }
+        return .Redirect { location }
+    }
+    .Invalid
+}
+
+pub fn verify_transfer_body(body: [u8], limit: u64, expected_sha256: Option<str>) -> bool {
+    if body.len() == 0u64 || body.len() > limit { return false }
+    match expected_sha256 {
+        .None => true
+        .Some(expected) => body.len() == limit && sha256_hex(body) == expected
+    }
+}
+
+pub fn compute_progress_percent(received: u64, limit: u64) -> i32 {
+    if limit == 0u64 { return 0i32 }
+    let pct = (received * 100u64) / limit
+    std.num.min(pct, 99u64).to_i32()
+}
+
+// Bounded, non-blocking HTTPS downloader backed by `/usr/bin/curl` via `std.sys.spawn_io`.
+// Enforces HTTPS-only, explicit redirect allowlist in Blood (no redirects for FEED_URL,
+// max 5 hops on GitHub release asset hosts for archives), hard streaming byte cap with
+// immediate child abort, atomic progress percentage (0..99), and exact size + SHA-256 verification.
+pub struct Transfer {
+    priv phase: TransferPhase
+    priv child: Option<std.sys.IoChild>
+    priv limit: u64
+    priv expected_sha256: Option<str>
+    priv allow_redirects: bool
+    priv hops: u64
+    priv headers: std.bytes.Bytes
+    priv body: std.bytes.Bytes
+    priv scratch: std.bytes.Bytes
+    priv hasher: std.crypto.Sha256
+    priv percent: std.sync.Atomic<i32>
+}
+
+pub fn Transfer.new() -> Transfer {
+    Transfer {
+        phase: .Idle
+        child: .None
+        limit: 0u64
+        expected_sha256: .None
+        allow_redirects: false
+        hops: 0u64
+        headers: std.bytes.Bytes.new()
+        body: std.bytes.Bytes.new()
+        scratch: std.bytes.Bytes.new()
+        hasher: std.crypto.Sha256.new()
+        percent: std.sync.Atomic.new<i32>(0i32)
+    }
+}
+
+priv fn curl_command(url: str, limit: u64) -> std.sys.Command {
+    std.sys.Command {
+        program: "/usr/bin/curl"
+        args: [
+            "--disable",
+            "--silent",
+            "--include",
+            "--suppress-connect-headers",
+            "--globoff",
+            "--proto", "=https",
+            "--proto-redir", "=https",
+            "--max-time", "120",
+            "--connect-timeout", "10",
+            "--max-filesize", "$limit",
+            "--",
+            url.clone(),
+        ]
+        cwd: ""
+        env: .None
+        stdout: .Capture
+        stderr: .Null
+        timeout_ns: 130_000_000_000u64
+    }
+}
+
+priv fn Transfer.set_child(mut t: Transfer, move c: std.sys.IoChild) needs { std.sys.Process } {
+    match std.mem.replace(mut t.child, .Some(move c)) {
+        .Some(old) => std.sys.IoChild.abort(move old)
+        .None => ()
+    }
+}
+
+priv fn Transfer.abort_child(mut t: Transfer) needs { std.sys.Process } {
+    match std.Option.take(mut t.child) {
+        .Some(c) => std.sys.IoChild.abort(move c)
+        .None => ()
+    }
+}
+
+priv fn Transfer.fail_now(mut t: Transfer) needs { std.sys.Process } {
+    t.abort_child()
+    t.headers.clear()
+    t.body.clear()
+    t.scratch.clear()
+    t.hasher.reset()
+    t.phase = .Failed
+}
+
+priv fn Transfer.spawn_hop(mut t: Transfer, cmd: std.sys.Command) -> bool needs { std.sys.Process } {
+    t.abort_child()
+    t.headers.clear()
+    t.body.clear()
+    t.scratch.clear()
+    t.hasher.reset()
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Capture
+        stderr: .Null
+        own_group: true
+        reset_sigpipe: true
+    }
+    let spawned: Option<std.sys.IoChild> = try {
+        .Some(std.sys.spawn_io(cmd, opts)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    match move spawned {
+        .Some(c) => {
+            t.set_child(move c)
+            t.phase = .ReadingHeaders
+            true
+        }
+        .None => {
+            t.phase = .Failed
+            false
+        }
+    }
+}
+
+pub fn Transfer.start(mut t: Transfer, url: str, limit: u64, expected_sha256: Option<str>) -> bool needs { std.sys.Process } {
+    if t.phase is .ReadingHeaders | .ReadingBody | .WaitingExit { return false }
+    if limit == 0u64 || limit > ARCHIVE_LIMIT || !validate_request_url(url) { return false }
+    match expected_sha256 {
+        .Some(h) => {
+            if !is_sha256_hex(h) { return false }
+        }
+        .None => {
+            if limit > FEED_LIMIT { return false }
+        }
+    }
+    t.limit = limit
+    t.expected_sha256 = expected_sha256.clone()
+    t.allow_redirects = url != FEED_URL
+    t.hops = 0u64
+    t.percent.store(0i32, .Relaxed)
+    t.spawn_hop(curl_command(url, limit))
+}
+
+// Package-internal helper so offline unit tests can exercise the real `IoChild`
+// streaming, cap enforcement, redirect handling, and progress state machine.
+fn Transfer.start_command_for_test(
+    mut t: Transfer,
+    cmd: std.sys.Command,
+    limit: u64,
+    expected_sha256: Option<str>,
+    allow_redirects: bool,
+) -> bool needs { std.sys.Process } {
+    if t.phase is .ReadingHeaders | .ReadingBody | .WaitingExit { return false }
+    t.limit = limit
+    t.expected_sha256 = expected_sha256.clone()
+    t.allow_redirects = allow_redirects
+    t.hops = 0u64
+    t.percent.store(0i32, .Relaxed)
+    t.spawn_hop(cmd)
+}
+
+priv fn Transfer.append_body(mut t: Transfer, chunk: [u8]) -> bool {
+    if chunk.len() == 0u64 { return true }
+    let remaining = t.limit - t.body.len()
+    if chunk.len() > remaining { return false }
+    t.body.push_bytes(chunk)
+    if t.expected_sha256.is_some() {
+        t.hasher.update(chunk)
+        let pct = compute_progress_percent(t.body.len(), t.limit)
+        t.percent.store(pct, .Relaxed)
+    }
+    true
+}
+
+priv fn Transfer.finish_with_exit(mut t: Transfer, exit: std.sys.Exit) needs { std.sys.Process } {
+    let ok_exit = exit == std.sys.Exit.Code { code: 0u8 }
+    if !ok_exit || t.body.len() == 0u64 || t.body.len() > t.limit {
+        t.fail_now()
+        return
+    }
+    if t.expected_sha256 is .Some(expected) {
+        let digest = std.enc.hex_32(t.hasher.finish())
+        if t.body.len() != t.limit || digest != expected {
+            t.fail_now()
+            return
+        }
+    }
+    t.phase = .Done
+}
+
+priv fn Transfer.process_headers(mut t: Transfer) -> bool needs { std.sys.Process } {
+    let continues = 0u64
+    loop {
+        match parse_http_headers(t.headers.view_of(), t.allow_redirects) {
+            .Incomplete => return true
+            .Invalid => {
+                t.fail_now()
+                return false
+            }
+            .Continue { consumed } => {
+                continues += 1u64
+                if continues > MAX_CONTINUE_HEADERS {
+                    t.fail_now()
+                    return false
+                }
+                let tail = t.headers.view_of()[consumed..t.headers.len()].to_vec()
+                t.headers.clear()
+                t.headers.push_bytes(tail.view_of())
+                continue
+            }
+            .Redirect { location } => {
+                if t.hops >= MAX_REDIRECTS {
+                    t.fail_now()
+                    return false
+                }
+                t.hops += 1u64
+                return t.spawn_hop(curl_command(location, t.limit))
+            }
+            .Ok { consumed } => {
+                let tail = t.headers.view_of()[consumed..t.headers.len()].to_vec()
+                t.headers.clear()
+                t.phase = .ReadingBody
+                if !t.append_body(tail.view_of()) {
+                    t.fail_now()
+                    return false
+                }
+                return true
+            }
+        }
+    }
+}
+
+pub fn Transfer.poll(mut t: Transfer) -> TransferPoll needs { std.sys.Process } {
+    match t.phase {
+        .Idle => return .Idle
+        .Done => return .Done
+        .Failed => return .Failed
+        _ => ()
+    }
+
+    if t.phase == .WaitingExit {
+        let .Some(c) = std.Option.take(mut t.child) else {
+            t.fail_now()
+            return .Failed
+        }
+        let exited = try {
+            c.try_wait()?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.IoChild.abort(move c)
+                t.fail_now()
+                return .Failed
+            }
+        }
+        match exited {
+            .None => {
+                t.set_child(move c)
+                return .Pending
+            }
+            .Some(exit) => {
+                let _ = try {
+                    std.sys.IoChild.close_exit(move c)?
+                } catch {
+                    std.sys.IoError { .. } => exit
+                }
+                t.finish_with_exit(exit)
+                return if t.phase == .Done { .Done } else { .Failed }
+            }
+        }
+    }
+
+    for _ in 0..POLL_READ_BUDGET {
+        let .Some(c) = std.Option.take(mut t.child) else {
+            t.fail_now()
+            return .Failed
+        }
+        t.scratch.clear()
+        let read_res: Option<u64> = try {
+            let n = c.read_stdout_within(mut t.scratch, 0u64)?
+            .Some(n)
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if kind == .TimedOut || kind == .WouldBlock {
+                    t.set_child(move c)
+                    return .Pending
+                }
+                std.sys.IoChild.abort(move c)
+                t.fail_now()
+                return .Failed
+            }
+        }
+        let .Some(n) = read_res else {
+            std.sys.IoChild.abort(move c)
+            t.fail_now()
+            return .Failed
+        }
+        if n == 0u64 {
+            // EOF on stdout. Reap child without blocking if still finishing.
+            let waited = try {
+                c.try_wait()?
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.IoChild.abort(move c)
+                    t.fail_now()
+                    return .Failed
+                }
+            }
+            if t.phase == .ReadingHeaders {
+                // Reached EOF without complete HTTP headers.
+                std.sys.IoChild.abort(move c)
+                t.fail_now()
+                return .Failed
+            }
+            match waited {
+                .Some(exit) => {
+                    let _ = try {
+                        std.sys.IoChild.close_exit(move c)?
+                    } catch {
+                        std.sys.IoError { .. } => exit
+                    }
+                    t.finish_with_exit(exit)
+                    return if t.phase == .Done { .Done } else { .Failed }
+                }
+                .None => {
+                    t.set_child(move c)
+                    t.phase = .WaitingExit
+                    return .Pending
+                }
+            }
+        }
+        t.set_child(move c)
+        if t.phase == .ReadingHeaders {
+            if t.headers.len() + t.scratch.len() > HEADER_LIMIT + 65536u64 {
+                t.fail_now()
+                return .Failed
+            }
+            t.headers.push_bytes(t.scratch.view_of())
+            if !t.process_headers() {
+                return .Failed
+            }
+        } else {
+            if !t.append_body(t.scratch.view_of()) {
+                t.fail_now()
+                return .Failed
+            }
+        }
+    }
+    .Pending
+}
+
+pub fn Transfer.progress(t: Transfer) -> i32 {
+    t.percent.load(.Relaxed)
+}
+
+pub fn Transfer.take_bytes(mut t: Transfer) -> Vec<u8> {
+    if t.phase != .Done { return [] }
+    let taken = std.mem.replace(mut t.body, std.bytes.Bytes.new())
+    t.headers.clear()
+    t.scratch.clear()
+    t.hasher.reset()
+    t.expected_sha256 = .None
+    t.phase = .Idle
+    std.bytes.Bytes.into_vec(move taken)
+}
+
+pub fn Transfer.cancel(mut t: Transfer) needs { std.sys.Process } {
+    t.abort_child()
+    t.headers.clear()
+    t.body.clear()
+    t.scratch.clear()
+    t.hasher.reset()
+    t.expected_sha256 = .None
+    t.percent.store(0i32, .Relaxed)
+    t.phase = .Idle
+}
+
+pub fn Transfer.close(move t: Transfer) needs { std.sys.Process } {
+    let Transfer {
+        phase: _,
+        child,
+        limit: _,
+        expected_sha256: _,
+        allow_redirects: _,
+        hops: _,
+        headers: _,
+        body: _,
+        scratch: _,
+        hasher: _,
+        percent: _,
+    } = move t
+    match move child {
+        .Some(c) => std.sys.IoChild.abort(move c)
+        .None => ()
+    }
+}

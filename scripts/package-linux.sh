@@ -13,7 +13,7 @@ Architecture: ${deb_arch}
 Maintainer: ${maintainer}
 Homepage: ${url}
 Description: ${description}
-Depends: libc6 (>= 2.38), libglib2.0-0t64, libssl3t64, libsqlite3-0,
+Depends: libc6 (>= 2.38), libglib2.0-0t64, libsqlite3-0,
  libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libharfbuzz0b,
  libfreetype6, libfontconfig1, libvulkan1, curl, xdg-utils, xdg-desktop-portal
 EOF
@@ -68,7 +68,7 @@ pkgdesc='${description}'
 arch=('${arch}')
 url='${url}'
 license=('LicenseRef-Unknown')
-depends=(glibc glib2 libcrypto.so=3-64 sqlite wayland libxkbcommon libxcb
+depends=(glibc glib2 sqlite wayland libxkbcommon libxcb
          harfbuzz freetype2 fontconfig vulkan-icd-loader curl xdg-utils
          xdg-desktop-portal)
 options=(!strip !debug)

@@ -12,20 +12,16 @@ fn Editor.cursor_label(e: Editor) -> str {
     "Ln ${row.line}, Col $column"
 }
 
-fn status_bar(t: Tab, update: UpdateStatus, mut v: ui.View<Msg>) {
+fn status_bar(t: Tab, update: updates.UpdateStatus, deferred: bool, manual: bool, mut v: ui.View<Msg>) {
     let face = font(ui.FACE_REGULAR, 13.0)
     let ink = v.style(ui.Style { font: face, color: .Some(rgb(SECONDARY)) })
     let background = v.style(ui.Style { bg: .Some(rgb(BAR_BG)) })
     let room = std.num.max(0.0, v.width() - 2.0 * INSET)
     let stats = core.statistics(t.article.words)
     let width = v.measure_text(stats, face)
-    let label = match update {
-        .Downloading(n) => "Downloading $n%"
-        .Ready => "Update ready"
-        .Manual => "Update available"
-        _ => "Markdown"
-    }
-    let badge = label != "Markdown"
+    let badge_text = updates.status_badge(update, deferred, manual)
+    let badge = !badge_text.is_empty()
+    let label = if badge { badge_text } else { "Markdown" }
     let format = v.measure_text(label, face) + (if badge { 16.0 } else { 0.0 })
     let side = std.num.max(width, format)
     let pos = if t.mode != .Read && v.width() >= 590.0 { t.editor.cursor_label() } else { "" }

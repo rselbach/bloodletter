@@ -69,17 +69,27 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
         scene.invalidate()
     }
     if ev.kind == ui.engine.EV_QUIT {
-        // Blood emits the same event for Ctrl+Q and the window manager's
-        // close button on both Linux backends.
         if !(a.prompt is .None | .Files) { return }
-        if a.multiple { a.prompt = .Windows }
-        else { a.request_quit() }
+        if std.os.target() is .MacOs {
+            // macOS sets mods == UI_QUIT_APP (1) for Cmd+Q / Dock Quit and 0 for
+            // a single window's close button.
+            if ev.mods != 0 { a.cancel(); a.action = .Quit }
+            else { a.request_quit() }
+        } else {
+            // Blood emits the same event for Ctrl+Q and the window manager's
+            // close button on both Linux backends.
+            if a.multiple { a.prompt = .Windows }
+            else { a.request_quit() }
+        }
         scene.invalidate()
         return
     }
-    if a.prompt is .None && ev.kind == ui.engine.EV_KEY && ev.a == 9 && ui.engine.mac_mods(ev.mods).cmd {
-        a.next = .Select(a.neighbor(!ui.engine.mac_mods(ev.mods).shift))
-        return
+    if a.prompt is .None && ev.kind == ui.engine.EV_KEY && ev.a == 9 {
+        let mods = ui.engine.mac_mods(ev.mods)
+        if mods.cmd || (std.os.target() is .MacOs && mods.ctrl) {
+            a.next = .Select(a.neighbor(!mods.shift))
+            return
+        }
     }
     // Scroll events carry deltas only. Use the last pointer coordinates
     // independently of which pane has keyboard focus.

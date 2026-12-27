@@ -1,16 +1,5 @@
 namespace reader
 
-// Body, bold, italic and bold italic use adjacent user face slots.
-fn register_fonts(mut win: ui.Window) needs { ui.WindowHost } {
-    for family in ["LiberationSerif", "NotoSerif", "DejaVuSerif"] {
-        if !win.font(16, "${family}-Regular", 0) && !win.font(16, family, 0) { continue }
-        let _ = win.font(17, "${family}-Bold", 3)
-        if !win.font(18, "${family}-Italic", 0) { let _ = win.font(18, family, 0) }
-        let _ = win.font(19, "${family}-BoldItalic", 3)
-        break
-    }
-}
-
 fn font(face: u8, size: f32) -> ui.Font {
     ui.Font { face, size_pt: size, explicit_face: true }
 }

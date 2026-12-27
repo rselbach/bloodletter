@@ -18,9 +18,9 @@ struct FrameCache {
     ime: ui.ImeCursor = ui.ImeCursor.inactive()
 }
 
-fn Frame.new(move win: ui.Window, move tabs: Vec<Tab>, dir: str) -> Frame needs { ui.WindowHost } {
+fn Frame.new(move win: ui.Window, move tabs: Vec<Tab>, dir: str, app_version: AppVersion = AppVersion {}) -> Frame needs { ui.WindowHost } {
     let scene = ui.Scene.open<Msg>(256, 960.0, 820.0)
-    let a = Reader { tabs: move tabs, state_dir: dir.clone(), restore: true, pictures: Map.new() }
+    let a = Reader { tabs: move tabs, state_dir: dir.clone(), restore: true, native_menu: uses_native_menu(), app_version: app_version.clone(), pictures: Map.new() }
     if a.tab().mode != .Read { a.resize_source(win, scene) }
     Frame { win: move win, a: move a, scene: move scene }
 }
@@ -47,7 +47,7 @@ fn Reader.ime_cursor(a: Reader, scene: ui.Scene<Msg>) -> ui.ImeCursor {
 
 fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: FrameCache,
     mut events: buf<ui.engine.HostEvent>, wait: u64)
-    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
+    needs { Portal, ui.desktop.Host, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite, std.sys.Process, std.sys.Stdio } {
     if cache.current != a.tab().path || cache.draft != a.tab().draft || cache.count_tabs != a.tabs.len() {
         cache.current = a.tab().path.clone()
         cache.draft = a.tab().draft
@@ -91,7 +91,7 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
         let waiting = a.prompt is .Waiting(_)
         let reviewing = a.next is .Quit(_) || a.prompt is .Reviewing
         route(mut a, mut win, mut scene, events[i])
-        if waiting && !(a.prompt is .Waiting(_)) { Portal.cancel() }
+        if waiting && !(a.prompt is .Waiting(_)) { cancel_dialog() }
         if a.save_requested || (a.prompt is .None && !(a.next is .Stay)) {
             a.advance(mut win, mut scene)
             scene.invalidate()
@@ -101,12 +101,8 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
     }
     navigate(mut a, mut scene)
     if external(a.url) {
-        let cmd = std.sys.command("xdg-open")
-        std.sys.arg(mut cmd, a.url)
+        let url = a.url.clone()
         a.url = ""
-        let _ = std.sys.Process.run(cmd) ?? {
-            std.sys.Stdio.eprintln("Blood Letter couldn't open this link.")
-            return
-        }
+        open_external_url(url)
     }
 }

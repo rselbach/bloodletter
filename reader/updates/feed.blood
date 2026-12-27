@@ -1,0 +1,335 @@
+namespace updates
+
+// TableBricks schema 1, with a separate signing context for Blood Letter.
+pub const FEED_URL: str = "https://rselbach.github.io/bloodletter/update.json"
+pub const FEED_KEY: str = "2obyIySbPw8xSuXQwzSw2sCbOixUww08jk95se82unc="
+pub const FEED_CONTEXT: str = "bloodletter-update-feed-v1\n"
+pub const APP_ID: str = "local.bloodletter.editor"
+pub const REPOSITORY: str = "https://github.com/rselbach/bloodletter/releases"
+pub const FEED_LIMIT: u64 = 65536u64
+pub const ARCHIVE_LIMIT: u64 = 134217728u64
+
+@derive(Copy, Eq, Show)
+pub enum UpdateError {
+    Invalid,
+    Incompatible,
+    Install,
+}
+
+@derive(std.Json, Eq)
+pub struct Envelope {
+    pub payload: str
+    pub signature: str
+}
+
+@derive(std.Json, Eq)
+pub struct Artifact {
+    pub kind: str
+    pub os: str
+    pub arch: str
+    pub minimum_os: str
+    pub url: str
+    pub size: u64
+    pub sha256: str
+}
+
+// Older Mac clients validate the exact contents of `artifacts`. Keep Linux
+// downloads in a separate, signed field so those clients can still upgrade.
+@derive(std.Json, Eq)
+pub struct LinuxArtifact {
+    pub arch: str
+    pub url: str
+    pub size: u64
+    pub sha256: str
+}
+
+@derive(std.Json, Eq)
+pub struct Release {
+    pub schema: u64
+    pub app: str
+    pub channel: str
+    pub version: str
+    pub build: u64
+    pub published_at: str
+    pub notes_url: str
+    pub artifacts: Vec<Artifact>
+    @std.Json(omit_empty)
+    pub linux: Option<Vec<LinuxArtifact>> = .None
+}
+
+pub fn sha256_hex(data: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+pub fn is_sha256_hex(s: str) -> bool {
+    s.len() == 64u64 && std.enc.is_lower_hex(s)
+}
+
+pub fn macos_download_url(version: str, ext: str) -> str {
+    "$REPOSITORY/download/v$version/Bloodletter-$version-macos-arm64.$ext"
+}
+
+pub fn linux_download_url(version: str, arch: str) -> str {
+    "$REPOSITORY/download/v$version/Bloodletter-$version-linux-$arch.tar.gz"
+}
+
+pub fn notes_url(version: str) -> str {
+    "$REPOSITORY/tag/v$version"
+}
+
+pub fn release_label(version: str, build: u64) -> str {
+    "Blood Letter $version (build $build)"
+}
+
+pub fn host_linux_arch() -> str {
+    match std.os.host_cpu() {
+        .Aarch64 => "aarch64"
+        .X86_64 => "x86_64"
+    }
+}
+
+priv fn all_ascii_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn is_semver(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() != 3u64 { return false }
+    for part in parts {
+        if !all_ascii_digits(part) { return false }
+    }
+    true
+}
+
+pub fn is_stable_version(version: str, build: u64) -> bool {
+    build > 0u64 && is_semver(version)
+}
+
+pub fn is_os_version(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() != 2u64 && parts.len() != 3u64 { return false }
+    for part in parts {
+        if !all_ascii_digits(part) { return false }
+    }
+    true
+}
+
+pub fn is_iso8601_timestamp(text: str) -> bool {
+    if text.len() < 20u64 || text.byte(10u64) != 'T' { return false }
+    try {
+        let _ = std.time.parse_rfc3339(text)?
+        true
+    } catch {
+        std.Malformed { .. } => false
+    }
+}
+
+priv fn parse_version_parts(version: str) -> Option<Vec<u64>> {
+    let parts = version.split(".")
+    if parts.is_empty() { return .None }
+    let out: Vec<u64> = []
+    for part in parts {
+        if !all_ascii_digits(part) { return .None }
+        let n = try {
+            std.num.parse_u64(part)?
+        } catch {
+            std.Malformed { .. } => { return .None }
+            std.Overflow { .. } => { return .None }
+        }
+        out.push(n)
+    }
+    .Some(move out)
+}
+
+// Numeric dot-separated comparison matching Swift's `.numeric` version compare,
+// treating missing trailing components as 0 (e.g. "15.0" == "15.0.0", "15.10" > "15.2").
+pub fn os_version_at_least(current: str, minimum: str) -> bool {
+    let .Some(a) = parse_version_parts(current) else { return false }
+    let .Some(b) = parse_version_parts(minimum) else { return false }
+    let n = std.num.max(a.len(), b.len())
+    for i in 0..n {
+        let av = if i < a.len() { a[i] } else { 0u64 }
+        let bv = if i < b.len() { b[i] } else { 0u64 }
+        if av < bv { return false }
+        if av > bv { return true }
+    }
+    true
+}
+
+pub fn decode_canonical_base64(text: str, max_len: u64) -> Vec<u8> fails { UpdateError } {
+    if text.is_empty() || text.len() > max_len || text.len() % 4u64 != 0u64 {
+        fail UpdateError.Invalid
+    }
+    let decoded = try {
+        std.enc.base64_decode_vec(text, .Standard)?
+    } catch {
+        std.Malformed { .. } => { fail UpdateError.Invalid }
+    }
+    let canonical = std.enc.base64_str(decoded.view_of(), .Standard)
+    if canonical != text {
+        fail UpdateError.Invalid
+    }
+    decoded
+}
+
+pub fn decode_key_32(key_b64: str) -> [u8; 32] fails { UpdateError } {
+    let raw = decode_canonical_base64(key_b64, 64u64)?
+    if raw.len() != 32u64 { fail UpdateError.Invalid }
+    let out: [u8; 32] = [0u8; 32]
+    for i in 0..32u64 {
+        out[i] = raw[i]
+    }
+    out
+}
+
+pub fn pinned_feed_key() -> [u8; 32] fails { UpdateError } {
+    decode_key_32(FEED_KEY)?
+}
+
+pub fn verify_payload_with_key(payload_b64: str, signature_b64: str, key: [u8; 32]) -> Vec<u8> fails { UpdateError } {
+    let raw = decode_canonical_base64(payload_b64, FEED_LIMIT)?
+    let sig = decode_canonical_base64(signature_b64, FEED_LIMIT)?
+    if sig.len() != 64u64 { fail UpdateError.Invalid }
+    let msg = std.bytes.Bytes.with_capacity(FEED_CONTEXT.len() + raw.len())
+    msg.push_str(FEED_CONTEXT)
+    msg.push_bytes(raw.view_of())
+    if std.crypto.ed25519_verify_bytes(key, msg.view_of(), sig.view_of()) != std.crypto.SignatureCheck.Valid {
+        fail UpdateError.Invalid
+    }
+    raw
+}
+
+pub fn verify_payload(payload_b64: str, signature_b64: str) -> Vec<u8> fails { UpdateError } {
+    let key = pinned_feed_key()?
+    verify_payload_with_key(payload_b64, signature_b64, key)?
+}
+
+pub fn Artifact.verify(a: Artifact, data: [u8]) fails { UpdateError } {
+    if data.len() != a.size || sha256_hex(data) != a.sha256 {
+        fail UpdateError.Invalid
+    }
+}
+
+pub fn LinuxArtifact.verify(a: LinuxArtifact, data: [u8]) fails { UpdateError } {
+    if data.len() != a.size || sha256_hex(data) != a.sha256 {
+        fail UpdateError.Invalid
+    }
+}
+
+pub fn Release.validate(r: Release) fails { UpdateError } {
+    if r.schema != 1u64 || r.app != APP_ID || r.channel != "stable" ||
+        !is_stable_version(r.version, r.build) ||
+        !is_iso8601_timestamp(r.published_at) ||
+        r.notes_url != notes_url(r.version) ||
+        r.artifacts.len() != 2u64 {
+        fail UpdateError.Invalid
+    }
+    let has_zip: bool = false
+    let has_dmg: bool = false
+    for item in r.artifacts {
+        if item.kind == "app-zip" {
+            if has_zip { fail UpdateError.Invalid }
+            has_zip = true
+        } else if item.kind == "dmg" {
+            if has_dmg { fail UpdateError.Invalid }
+            has_dmg = true
+        } else {
+            fail UpdateError.Invalid
+        }
+        let ext = if item.kind == "app-zip" { "zip" } else { "dmg" }
+        if item.os != "macos" || item.arch != "arm64" ||
+            !is_os_version(item.minimum_os) ||
+            item.url != macos_download_url(r.version, ext) ||
+            item.size == 0u64 || item.size > ARCHIVE_LIMIT ||
+            !is_sha256_hex(item.sha256) {
+            fail UpdateError.Invalid
+        }
+    }
+    if !has_zip || !has_dmg { fail UpdateError.Invalid }
+
+    if r.linux is .Some(items) {
+        if items.len() != 2u64 { fail UpdateError.Invalid }
+        let has_aarch64: bool = false
+        let has_x86_64: bool = false
+        for item in items {
+            if item.arch == "aarch64" {
+                if has_aarch64 { fail UpdateError.Invalid }
+                has_aarch64 = true
+            } else if item.arch == "x86_64" {
+                if has_x86_64 { fail UpdateError.Invalid }
+                has_x86_64 = true
+            } else {
+                fail UpdateError.Invalid
+            }
+            if item.url != linux_download_url(r.version, item.arch) ||
+                item.size == 0u64 || item.size > ARCHIVE_LIMIT ||
+                !is_sha256_hex(item.sha256) {
+                fail UpdateError.Invalid
+            }
+        }
+        if !has_aarch64 || !has_x86_64 { fail UpdateError.Invalid }
+    }
+}
+
+pub fn Release.macos_candidate(r: Release, current_build: u64, os_version: str, writable: bool) -> Option<Artifact> fails { UpdateError } {
+    if r.build <= current_build { return .None }
+    let want = if writable { "app-zip" } else { "dmg" }
+    for item in r.artifacts {
+        if item.kind == want {
+            if !os_version_at_least(os_version, item.minimum_os) {
+                fail UpdateError.Incompatible
+            }
+            return .Some(item.clone())
+        }
+    }
+    fail UpdateError.Incompatible
+}
+
+pub fn Release.linux_candidate(r: Release, current_build: u64, arch: str) -> Option<LinuxArtifact> fails { UpdateError } {
+    if r.build <= current_build { return .None }
+    let .Some(items) = r.linux else { fail UpdateError.Incompatible }
+    for item in items {
+        if item.arch == arch {
+            return .Some(item.clone())
+        }
+    }
+    fail UpdateError.Incompatible
+}
+
+pub fn open_feed_with_key(data: [u8], key: [u8; 32]) -> Release fails { UpdateError } {
+    if data.len() == 0u64 || data.len() > FEED_LIMIT {
+        fail UpdateError.Invalid
+    }
+    let text = try {
+        std.text.from_utf8_slice(data)?
+    } catch {
+        std.Malformed { .. } => { fail UpdateError.Invalid }
+    }
+    let envelope = try {
+        std.json.decode<Envelope>(text)?
+    } catch {
+        std.json.Bad { .. } => { fail UpdateError.Invalid }
+    }
+    let payload_bytes = verify_payload_with_key(envelope.payload, envelope.signature, key)?
+    let payload_text = try {
+        std.text.from_utf8(payload_bytes)?
+    } catch {
+        std.Malformed { .. } => { fail UpdateError.Invalid }
+    }
+    let release = try {
+        std.json.decode<Release>(payload_text)?
+    } catch {
+        std.json.Bad { .. } => { fail UpdateError.Invalid }
+    }
+    release.validate()?
+    release
+}
+
+pub fn open_feed(data: [u8]) -> Release fails { UpdateError } {
+    let key = pinned_feed_key()?
+    open_feed_with_key(data, key)?
+}

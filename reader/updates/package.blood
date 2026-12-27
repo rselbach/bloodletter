@@ -1,0 +1,14 @@
+Package {
+    name: "updates"
+    entry: "updates.main"
+    ffi: Ffi {
+        symbols: [
+            "renamex_np",
+            "renameat2",
+            "access",
+            "geteuid",
+            "readlink",
+            "_NSGetExecutablePath",
+        ]
+    }
+}

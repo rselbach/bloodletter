@@ -26,6 +26,8 @@ make reader-deps
   blood pkg fetch
   blood check
   blood test core/
+  blood test viewstate/
+  blood test updates/
   blood test app/
 )
 make dist
@@ -46,16 +48,6 @@ fi
 "${prefix}/bin/bl" --help
 expected="Blood Letter ${version} (build ${GITHUB_RUN_NUMBER})"
 [[ "$("${prefix}/bin/bl" --version)" == "${expected}" ]]
-
-# Exercise the same atomic replacement as a user-local upgrade before publishing.
-home="${staging}/home"
-runtime="${home}/.local/lib/bloodletter"
-mkdir -p "${runtime}"
-read -r -a gio <<<"$(pkg-config --cflags --libs gio-2.0)"
-clang -std=c23 -Wall -Wextra linux/update_tests.c -o "${runtime}/bloodletter" \
-  "${gio[@]}" -lcrypto
-HOME="${home}" "${runtime}/bloodletter" "${archive}.tar.gz" "${expected}"$'\n'
-[[ "$("${runtime}/bloodletter" --version)" == "${expected}" ]]
 
 mkdir "${output}"
 mv "${archive}.tar.gz" "${output}/${filename}.tar.gz"
