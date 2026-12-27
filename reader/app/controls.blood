@@ -30,9 +30,11 @@ priv fn modal_scrim(mut v: ui.View<Msg>) -> ui.StyleId {
     })
 }
 
-priv fn modal_card_style(mut v: ui.View<Msg>) -> ui.StyleId {
+// The split panels paint their own backgrounds. Paper behind the dark
+// imprint would show through its antialiased corners.
+priv fn modal_card_style(mut v: ui.View<Msg>, bg: Option<ui.Color> = .None) -> ui.StyleId {
     v.style(ui.Style {
-        bg: .Some(rgb(0xfcf9f1)), radius: 13.0, clip_children: true
+        bg, radius: 13.0, clip_children: true
         shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.43
     })
 }
@@ -105,26 +107,20 @@ priv fn specimen_imprint(a: Reader, card_w: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn specimen_details_style(mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style {
-        bg: .Some(rgb(0xfcf9f1))
-        radii: .Some(ui.CornerRadii { tl: 0.0, tr: 13.0, br: 13.0, bl: 0.0 })
-    })
-}
-
-priv fn specimen_details_pad(narrow: bool) -> ui.Insets {
-    if narrow { ui.Insets { top: 18.0, right: 16.0, bottom: 16.0, left: 16.0 } }
-    else { ui.Insets { top: 24.0, right: 23.0, bottom: 19.0, left: 23.0 } }
+priv fn specimen_details_box(mut v: ui.View<Msg>, narrow: bool) -> ui.Box {
+    let pad = if narrow { ui.Insets { top: 18.0, right: 16.0, bottom: 16.0, left: 16.0 } }
+        else { ui.Insets { top: 24.0, right: 23.0, bottom: 19.0, left: 23.0 } }
+    let style = v.style(ui.Style { bg: .Some(rgb(0xfcf9f1)) })
+    ui.Box { w: .Fill, h: .Fill, pad, style }
 }
 
 // Split Specimen About modal floating over the dimmed document: dark studio
 // imprint on the left, warm paper release details and links on the right.
 fn about_dialog(a: Reader, mut v: ui.View<Msg>) {
     let card_w = std.num.clamp(v.width() - 24.0, 280.0, 462.0)
-    let narrow = card_w < 420.0
     let scrim = modal_scrim(mut v)
     let card_style = modal_card_style(mut v)
-    let details_style = specimen_details_style(mut v)
+    let details = specimen_details_box(mut v, card_w < 420.0)
     let ver_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
     let build_style = v.style(ui.Style { font: font(ui.FACE_REGULAR, 13.0), color: .Some(rgb(0x746559)) })
     let desc_style = v.style(ui.Style { font: font(16, 15.0), color: .Some(rgb(0x312c29)) })
@@ -137,7 +133,7 @@ fn about_dialog(a: Reader, mut v: ui.View<Msg>) {
         v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
             v.row("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
                 specimen_imprint(a, card_w, mut v)
-                v.col("details", ui.Box { w: .Fill, h: .Hug, pad: specimen_details_pad(narrow), style: details_style }) { mut v =>
+                v.col("details", details) { mut v =>
                     v.row("version", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                         v.text("ver", "Version ${a.app_version.version}", ver_style)
                         v.text("build", "(build ${a.app_version.build})", build_style)
@@ -197,10 +193,9 @@ priv fn update_detail(a: Reader) -> str {
 // warm paper release status, progress bar, links, and actions on the right.
 fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
     let card_w = std.num.clamp(v.width() - 24.0, 280.0, 496.0)
-    let narrow = card_w < 430.0
     let scrim = modal_scrim(mut v)
     let card_style = modal_card_style(mut v)
-    let details_style = specimen_details_style(mut v)
+    let details = specimen_details_box(mut v, card_w < 430.0)
     let heading_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
     let sub_style = v.style(ui.Style { font: font(ui.FACE_REGULAR, 12.5), color: .Some(rgb(0x746559)) })
     let body_style = v.style(ui.Style { font: font(16, 14.5), color: .Some(rgb(0x312c29)) })
@@ -219,7 +214,7 @@ fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
         v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
             v.row("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
                 specimen_imprint(a, card_w, mut v)
-                v.col("details", ui.Box { w: .Fill, h: .Hug, pad: specimen_details_pad(narrow), style: details_style }) { mut v =>
+                v.col("details", details) { mut v =>
                     v.text_box("heading", update_heading(a), .Fill, .Hug, heading_style)
                     v.spacer("sub-gap", .Fixed(1.0), .Fixed(2.0))
                     v.text_box("installed", a.app_version.label(), .Fill, .Hug, sub_style)
@@ -293,7 +288,7 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     let prompt = a.prompt
     let card_w = std.num.clamp(v.width() - 24.0, 280.0, 412.0)
     let scrim = modal_scrim(mut v)
-    let card_style = modal_card_style(mut v)
+    let card_style = modal_card_style(mut v, .Some(rgb(0xfcf9f1)))
     let (title, detail, urgent) = confirm_copy(a)
     let dismiss_outside = prompt is .OpenFailed | .AlreadyOpen | .Unavailable | .WindowFailed | .Busy | .Failed
     let accent_bar = v.style(ui.Style { bg: .Some(rgb(if urgent { 0xcd5845 } else { 0x48484c })) })

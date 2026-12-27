@@ -251,6 +251,9 @@ test "About dialog renders Split Specimen overlay over live document and decodes
         let imprint = scene.rect_of(about_id().child("imprint")) ?? { assert false; return }
         let details = scene.rect_of(about_id().child("details")) ?? { assert false; return }
         assert card.w == 462.0 && imprint.x == card.x && details.x >= imprint.right() - 1.0
+        let index = scene.slab.v.decl.find(about_id()) ?? { assert false; return }
+        assert scene.slab.v.decl.style_of(index.to_u64()).bg.is_none()
+        assert imprint.h == card.h && details.h == card.h
         assert scene.rect_of(page_id()).is_some()
         scene.input_with(mut a, .Activate(about_id().child("details").child("links").child("GitHub")), draw, on)
         assert a.url == "https://github.com/rselbach/bloodletter"
