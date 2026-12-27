@@ -1,7 +1,8 @@
 namespace reader
 
 test "every Markdown tone stays legible on the editor, current line and selection" {
-    for tone in [core.Ink.Plain, .Heading, .Marker, .Emphasis, .Code, .Link, .Quote, .Checked] {
+    for tone in [core.Ink.Plain, .Heading, .Marker, .Emphasis, .Code, .Link, .Quote, .Checked,
+        .Keyword, .StringLit, .Number, .Function, .Type, .Comment] {
         for background in [EDITOR_BG, BAR_BG, SELECTION_BG] {
             assert ui.tokens.meets_aa(tone.color(), background)
         }

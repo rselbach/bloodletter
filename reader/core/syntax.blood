@@ -6,17 +6,22 @@ pub const ACCENT: u32 = 0xfa8070
 // These colors are indexed by original UTF-8 byte offsets. Container events
 // can overlap their children, which refine the color of the same source bytes.
 @derive(Copy, Eq)
-pub enum Ink { Plain, Heading, Marker, Emphasis, Code, Link, Quote, Checked }
+pub enum Ink {
+    Plain, Heading, Marker, Emphasis, Code, Link, Quote, Checked,
+    Keyword, StringLit, Number, Function, Type, Comment
+}
 
 pub fn Ink.color(ink: Ink) -> u32 {
     match ink {
         .Plain => FOREGROUND
-        .Heading => 0xff9b86
+        .Heading | .Keyword => 0xff9b86
         .Marker => ACCENT
-        .Emphasis => 0xd3b8e4
-        .Code | .Checked => 0x89cabc
-        .Link => 0x94baf0
+        .Emphasis | .Type => 0xd3b8e4
+        .Code | .Checked | .StringLit => 0x89cabc
+        .Link | .Function => 0x94baf0
         .Quote => 0xc8c6b6
+        .Number => 0xf1c48b
+        .Comment => 0xa8abb4
     }
 }
 
@@ -138,7 +143,7 @@ priv fn inline_ink(mut ink: Vec<Ink>, s: [u8], span: md.Span, table: bool) {
     }
 }
 
-pub fn highlight(mut ink: Vec<Ink>, source: [u8], span: md.Span, block: md.Block, quoted: bool) {
+fn highlight(mut ink: Vec<Ink>, source: [u8], span: md.Span, block: md.Block, quoted: bool) {
     let start = span.start
     let end = span.end
     if start >= end { return }

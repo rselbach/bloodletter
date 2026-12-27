@@ -38,7 +38,8 @@ fn run_style(b: Block, r: Run, size: f32) -> ui.Style {
     if r.style.code {
         return ui.Style { font: font(ui.FACE_MONO, size * 0.78), color: .Some(rgb(0x973828)) }
     }
-    ui.Style { font: font(if b.kind is .Code { ui.FACE_MONO } else { face }, size), color: .Some(rgb(color)) }
+    let ink = if b.kind is .Code { r.color ?? color } else { color }
+    ui.Style { font: font(if b.kind is .Code { ui.FACE_MONO } else { face }, size), color: .Some(rgb(ink)) }
 }
 
 @derive(Copy)
@@ -235,12 +236,15 @@ fn column_widths(mut v: ui.View<Msg>, a: Reader, index: u64, em: f32) -> Vec<f32
         if i != index && !(b.kind is .TableRow(false)) { break }
         let size = text_size(b, em)
         for j in 0..b.cells.len() {
+            let cell = b.cells[j]
             let w: f32 = 0.0
-            for r in b.cells[j].runs {
-                let face = run_style(b, r, size).font
-                if b.kind is .Code {
-                    for s in r.text.split("\n") { w = std.num.max(w, v.measure_text(s, face)) }
-                } else { w += v.measure_text(r.text, face) }
+            if b.kind is .Code {
+                let lines = cell_lines(a, b, cell, 1.0, size) { k, lo, hi, face =>
+                    v.measure_text(cell.runs[k].text[lo..hi], face)
+                }
+                for line in lines { w = std.num.max(w, line.used) }
+            } else {
+                for r in cell.runs { w += v.measure_text(r.text, run_style(b, r, size).font) }
             }
             widths[j] = std.num.max(widths[j], w + (if b.kind is .Code { em * 1.6 } else { 16.0 }))
         }

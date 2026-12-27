@@ -1,0 +1,72 @@
+namespace core
+
+// Keep punctuation and ordinary identifiers quiet on both backgrounds.
+priv fn code_ink(tone: syntax.Tone) -> Ink {
+    match tone {
+        .Keyword | .Deletion => .Keyword
+        .StringLit | .Addition => .StringLit
+        .Number | .Constant => .Number
+        .Function | .Property | .Info => .Function
+        .Type => .Type
+        .Comment => .Comment
+        _ => .Plain
+    }
+}
+
+priv fn preview_color(ink: Ink) -> Option<u32> {
+    match ink {
+        .Keyword => .Some(0x98332b)
+        .StringLit => .Some(0x22604b)
+        .Number => .Some(0x814610)
+        .Function => .Some(0x255480)
+        .Type => .Some(0x71407a)
+        .Comment => .Some(0x5e584e)
+        _ => .None
+    }
+}
+
+@derive(Copy)
+struct CodeSpan {
+    start: u64
+    end: u64
+    color: u32
+}
+
+// One lexer per fence. Paint original editor bytes and keep only the
+// colored ranges in normalized preview text for the duration of this block.
+fn Block.highlight_code(mut block: Block, mut ink: Vec<Ink>, batch: md.Batch, info: md.Span, text: md.Span) {
+    block.code = std.text.from_utf8_slice(text.slice(batch.text)) ?? ""
+    let label = std.text.from_utf8_slice(info.slice(batch.text)) ?? ""
+    let (lo, hi) = std.text.next_word(label, 0)
+    let lexer = syntax.start(label[lo..hi])
+    if lexer.language is .Plain { return }
+
+    let spans: Vec<syntax.Span> = []
+    let line: u64 = 0
+    while line < block.code.len() {
+        let end = std.bytes.find_byte(block.code, line, block.code.len(), 10)
+        syntax.lex_line(mut lexer, block.code[line..end], mut spans)
+        for span in spans {
+            let start = line + span.start
+            let stop = line + span.end
+            let tone = code_ink(span.tone)
+            let raw = batch.source_span(md.Span { start: text.start + start, end: text.start + stop })
+            paint(mut ink, raw.start, raw.end, tone)
+            if preview_color(tone) is .Some(color) {
+                block.colors.push(CodeSpan { start, end: stop, color })
+            }
+        }
+        line = end + 1
+    }
+}
+
+// Both renderers receive the same text, including untouched gaps and line breaks.
+pub fn Block.code_runs(block: Block, each: |view str, Option<u32>| -> ()) {
+    let pos: u64 = 0
+    for span in block.colors {
+        if span.start > pos { each(block.code[pos..span.start], .None) }
+        each(block.code[span.start..span.end], .Some(span.color))
+        pos = span.end
+    }
+    if pos < block.code.len() || block.code.is_empty() { each(block.code[pos..block.code.len()], .None) }
+}

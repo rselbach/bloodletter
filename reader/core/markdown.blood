@@ -7,6 +7,7 @@ pub struct Heading {
 }
 
 pub struct Analysis {
+    html: str = ""
     headings: Vec<Heading> = []
     marks: Vec<InkSpan> = []
     words: u64 = 0
@@ -52,43 +53,100 @@ pub fn statistics(words: u64) -> str {
     "$words $noun    ·    ${(words + 219) / 220} min read"
 }
 
-pub fn render_html(source: str) -> str {
-    md.to_html_with(source, md.Options.gfm())
+// The block, its preview runs and the parser's slices live only during each callback.
+pub struct Block {
+    event: md.Block
+    span: md.Span
+    quoted: bool
+    code: str = ""
+    priv colors: Vec<CodeSpan> = []
 }
 
-// Single-pass GFM analysis producing full inline syntax spans and headings
-// indexed in UTF-16 code units for AppKit's NSTextView.
-pub fn analyze_utf16(source: str) -> Analysis {
-    let analysis = Analysis {}
+pub fn parse_blocks(source: str, each: |Block, md.Batch, mut md.Inlines| -> ()) -> Vec<Ink> {
     let ink = Vec.filled<Ink>(source.len(), .Plain)
     let raw: [u8] = source
     let quotes: u64 = 0
-    let byte: u64 = 0
-    let offset: u64 = 0
-    md.parse_events(source, .Gfm) { batch, mut inlines =>
+    md.parse_events(source, .Gfm) { batch, mut parser =>
         for i in 0..batch.events.len {
-            let span = batch.sources[i]
-            let event = batch.events[i]
-            highlight(mut ink, raw, span, event, quotes > 0)
-            match event {
-                .Quote { count } => quotes += count
-                .EndQuote { count } => quotes -= count
-                .Para { text, .. } => analysis.words += count_words(prose_text(mut inlines, text.slice(batch.text)))
-                .Code { text, .. } => analysis.words += count_words(std.text.from_utf8_slice(text.slice(batch.text)) ?? "")
-                .Table { text, .. } => analysis.words += count_words(std.text.from_utf8_slice(text.slice(batch.text)) ?? "")
-                .Heading { level, text } => {
-                    let label = prose_text(mut inlines, text.slice(batch.text))
-                    analysis.words += count_words(label)
-                    if span.start >= byte {
-                        offset += viewstate.units(source[byte..span.start])
-                        byte = span.start
-                    }
-                    analysis.headings.push(Heading { label: move label, level, offset })
-                }
+            let block = Block { event: batch.events[i], span: batch.sources[i], quoted: quotes > 0 }
+            highlight(mut ink, raw, block.span, block.event, block.quoted)
+            match block.event {
+                .Quote { count } => { quotes += count; continue }
+                .EndQuote { count } => { quotes -= count; continue }
+                .Code { info, text } => block.highlight_code(mut ink, batch, info, text)
                 _ => ()
             }
+            each(block, batch, mut parser)
+        }
+    }
+    ink
+}
+
+// GFM escapes raw HTML and emits one pre/code pair per code event, in order.
+// Keep the renderer's wrapper and leave uncolored blocks byte-for-byte intact.
+priv struct Html {
+    page: str
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    scan: u64 = 0
+    copied: u64 = 0
+}
+
+priv fn Html.code(mut h: Html, block: Block) {
+    let prefix = "<pre><code"
+    let tag = h.page.find_from(prefix, h.scan) ?? return
+    let start = (h.page.find_from(">", tag + prefix.len()) ?? return) + 1
+    let end = h.page.find_from("</code></pre>", start) ?? return
+    h.scan = end
+    if block.colors.is_empty() { return }
+    // If the HTML renderer and event stream ever disagree, preserve the page.
+    if h.page[start..end] != block.code {
+        let decoded = std.bytes.Bytes.with_capacity(end - start)
+        html.decode_entities_into(h.page[start..end], .Data, mut decoded)
+        if decoded.into_str_lossy() != block.code { return }
+    }
+    h.out.push_str(h.page[h.copied..start])
+    block.code_runs { part, color =>
+        if color is .Some(rgb) {
+            h.out.push_str("<span style=\"color:#${std.text.fmt_hex_u64(rgb.to_u64(), 6)}\">")
+        }
+        html.escape_text_into(part, mut h.out)
+        if color.is_some() { h.out.push_str("</span>") }
+    }
+    h.copied = end
+}
+
+priv fn Html.finish(move h: Html) -> str {
+    if h.copied == 0 { return move h.page }
+    h.out.push_str(h.page[h.copied..h.page.len()])
+    h.out.into_str_lossy()
+}
+
+pub fn analyze_utf16(source: str) -> Analysis {
+    let analysis = Analysis {}
+    let reader = Html { page: md.to_html_with(source, md.Options.gfm()) }
+    let byte: u64 = 0
+    let offset: u64 = 0
+    let ink = parse_blocks(source) { block, batch, mut inlines =>
+        match block.event {
+            .Para { text, .. } => analysis.words += count_words(prose_text(mut inlines, text.slice(batch.text)))
+            .Code { .. } => {
+                analysis.words += count_words(block.code)
+                reader.code(block)
+            }
+            .Table { text, .. } => analysis.words += count_words(std.text.from_utf8_slice(text.slice(batch.text)) ?? "")
+            .Heading { level, text } => {
+                let label = prose_text(mut inlines, text.slice(batch.text))
+                analysis.words += count_words(label)
+                if block.span.start >= byte {
+                    offset += viewstate.units(source[byte..block.span.start])
+                    byte = block.span.start
+                }
+                analysis.headings.push(Heading { label: move label, level, offset })
+            }
+            _ => ()
         }
     }
     analysis.marks = utf16_marks(source, ink.view_of())
+    analysis.html = reader.finish()
     analysis
 }

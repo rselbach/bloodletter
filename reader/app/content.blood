@@ -14,6 +14,7 @@ struct Run {
     start: u64 = 0
     text: str
     style: Emphasis = Emphasis {}
+    color: Option<u32> = .None
     link: str = ""
     image_path: str = ""
 }
@@ -166,63 +167,60 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
 }
 
 fn parse(source: str) -> Article {
-    let a = Article { ink: Vec.filled<core.Ink>(source.len(), .Plain) }
+    let a = Article {}
     let depth: u64 = 0
-    let quotes: u64 = 0
     let marker = ""
     let task = md.TaskState.None
-    let raw: [u8] = source
-    md.parse_events(source, .Gfm) { batch, mut parser =>
-        for i in 0..batch.events.len() {
-            let event = batch.events[i]
-            core.highlight(mut a.ink, raw, batch.sources[i], event, quotes > 0)
-            let b = Block { depth, quote: quotes > 0 }
-            match event {
-                .Quote { count } => { quotes += count; continue }
-                .EndQuote { count } => { quotes -= count; continue }
-                .Item { kind, position, task: state } => {
-                    if position is .First { .. } { depth += 1 }
-                    marker = match kind {
-                        .Bullet => "•"
-                        .Ordered { start } => "$start."
-                    }
-                    task = state
-                    continue
+    let ink = core.parse_blocks(source) { block, batch, mut parser =>
+        let b = Block { depth, quote: block.quoted }
+        match block.event {
+            .Quote { .. } | .EndQuote { .. } => return
+            .Item { kind, position, task: state } => {
+                if position is .First { .. } { depth += 1 }
+                marker = match kind {
+                    .Bullet => "•"
+                    .Ordered { start } => "$start."
                 }
-                .EndItem => { marker = ""; task = .None; continue }
-                .EndList { count, .. } => { depth -= count; marker = ""; task = .None; continue }
-                .Rule => b.kind = .Rule
-                .Heading { level, text } => {
-                    b.kind = .Heading(level)
-                    b.cells.push(a.prose(mut parser, text.slice(batch.text)))
-                    a.headings.push(Heading {
-                        block: a.blocks.len(), offset: batch.sources[i].start, level, label: heading_label(b.cells[0])
-                    })
-                }
-                .Para { text, .. } => b.cells.push(a.prose(mut parser, text.slice(batch.text)))
-                .Raw { text } => b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)) }] })
-                .Code { text, .. } => {
-                    b.kind = .Code
-                    b.pan_owner = a.blocks.len()
-                    let code = utf8(text.slice(batch.text))
-                    a.words += core.count_words(code)
-                    b.cells.push(Cell { runs: [Run { text: code.replace("\t", "    ") }] })
-                }
-                .Table { text, layout } => {
-                    a.words += core.count_words(utf8(text.slice(batch.text)))
-                    a.table(mut parser, text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, depth, quotes > 0)
-                    marker = ""
-                    task = .None
-                    continue
-                }
+                task = state
+                return
             }
-            b.marker = marker.clone()
-            b.task = task
-            marker = ""
-            task = .None
-            a.blocks.push(move b)
+            .EndItem => { marker = ""; task = .None; return }
+            .EndList { count, .. } => { depth -= count; marker = ""; task = .None; return }
+            .Rule => b.kind = .Rule
+            .Heading { level, text } => {
+                b.kind = .Heading(level)
+                b.cells.push(a.prose(mut parser, text.slice(batch.text)))
+                a.headings.push(Heading {
+                    block: a.blocks.len(), offset: block.span.start, level, label: heading_label(b.cells[0])
+                })
+            }
+            .Para { text, .. } => b.cells.push(a.prose(mut parser, text.slice(batch.text)))
+            .Raw { text } => b.cells.push(Cell { runs: [Run { text: utf8(text.slice(batch.text)) }] })
+            .Code { .. } => {
+                b.kind = .Code
+                b.pan_owner = a.blocks.len()
+                a.words += core.count_words(block.code)
+                let cell = Cell {}
+                block.code_runs { part, color =>
+                    cell.runs.push(Run { text: expanded(part, 0, part.len()), color })
+                }
+                b.cells.push(move cell)
+            }
+            .Table { text, layout } => {
+                a.words += core.count_words(utf8(text.slice(batch.text)))
+                a.table(mut parser, text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, depth, block.quoted)
+                marker = ""
+                task = .None
+                return
+            }
         }
+        b.marker = marker.clone()
+        b.task = task
+        marker = ""
+        task = .None
+        a.blocks.push(move b)
     }
+    a.ink = move ink
     a.index_text()
     a
 }

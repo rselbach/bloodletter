@@ -138,7 +138,7 @@ fn refresh(d: Document) needs { Mac } {
     Mac.begin()
     for m in page.marks { Mac.mark(m.start, m.length, m.rgb, m.bold) }
     for h in page.headings { Mac.heading(h.label, h.level, h.offset) }
-    Mac.finish(core.statistics(page.words), core.render_html(d.text))
+    Mac.finish(core.statistics(page.words), page.html)
 }
 
 fn Document.present(d: Document) needs { Mac } {

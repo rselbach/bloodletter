@@ -13,6 +13,34 @@ test "GFM structure survives CRLF, quotes, fences, nested lists and tasks" {
     assert b[6].kind is .Heading(1) && b[6].depth == 0
 }
 
+test "fenced code keeps text and expands tabs across colored runs" {
+    let article = parse("```python\ndef study(room):\n\treturn \"Greendale\"\n```\n\nUse `Film` here.")
+    let cell = article.blocks[0].cells[0]
+    let text = ""
+    let keyword: Option<u32> = .None
+    let quoted: Option<u32> = .None
+    for r in cell.runs {
+        assert r.start == text.len()
+        text.push(r.text)
+        if r.text.contains("def") { keyword = r.color }
+        if r.text.contains("Greendale") { quoted = r.color }
+    }
+    assert text == "def study(room):\n    return \"Greendale\"\n"
+    assert article.preview.text == "${text}Use Film here."
+    assert keyword is .Some(k) && quoted is .Some(q) && k != q
+    assert article.blocks[1].cells[0].runs[1].style.code
+}
+
+test "fenced code without a recognized language stays plain" {
+    let article = parse("```greendale\nTroy & Abed\n```")
+    let text = ""
+    for r in article.blocks[0].cells[0].runs {
+        assert r.color.is_none()
+        text.push(r.text)
+    }
+    assert text == "Troy & Abed\n"
+}
+
 test "tables use parser cell boundaries, inline styles and column alignment" {
     let a = parse("| Name | Role |\n| :--- | ---: |\n| **Abed** | Film\\|TV |\n| Troy |")
     assert a.blocks.len() == 3
@@ -106,4 +134,17 @@ test "a long outline reveals the current section and preserves the reading posit
     let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
     let after = page_anchor(w, a.tab().article.blocks.len()) ?? { assert false; return }
     assert !a.tab().outline && before.block == after.block && std.f32.abs(before.y - after.y) < 1.0
+}
+
+test "native and HTML previews agree on quoted code after plain and empty fences" {
+    let plain = "```\nTroy\n```\n\n```greendale\nAbed\n```\n\n```\n```\n\n"
+    let text = "${plain}> ```python\n> return 'Greendale'\n> ```"
+    let article = parse(text)
+    let page = core.analyze_utf16(text)
+    assert page.words == article.words
+    let keyword = article.blocks[3].cells[0].runs[0]
+    assert keyword.text == "return"
+    let rgb = keyword.color ?? { assert false; return }
+    let color = std.text.fmt_hex_u64(rgb.to_u64(), 6)
+    assert page.html.contains("<code class=\"language-python\"><span style=\"color:#$color\">return</span>")
 }

@@ -1,21 +1,7 @@
 namespace core
 
 priv fn ink_for(source: str) -> Vec<Ink> {
-    let ink = Vec.filled<Ink>(source.len(), .Plain)
-    let raw: [u8] = source
-    let quotes: u64 = 0
-    md.parse_events(source, .Gfm) { batch, mut _parser =>
-        for i in 0..batch.events.len {
-            let event = batch.events[i]
-            highlight(mut ink, raw, batch.sources[i], event, quotes > 0)
-            match event {
-                .Quote { count } => quotes += count
-                .EndQuote { count } => quotes -= count
-                _ => ()
-            }
-        }
-    }
-    ink
+    parse_blocks(source) { _, _, mut _parser => () }
 }
 
 priv fn expect_ink(ink: Vec<Ink>, text: str, needle: str, tone: Ink) {
@@ -38,11 +24,11 @@ test "syntax uses original bytes through BOM, emoji, tabs, CRLF and nested conta
 }
 
 test "literal blocks and matching backtick runs protect Markdown punctuation" {
-    let text = "Troy ``a ` *b*`` and _Abed_\n\n~~~blood\n# Film\n[x](url)\n~~~\n\n    *Study*\n\n```\n## Greendale"
+    let text = "Troy ``a ` *b*`` and _Abed_\n\n~~~text\n# Film\n[x](url)\n~~~\n\n    *Study*\n\n```\n## Greendale"
     let ink = ink_for(text)
     expect_ink(ink, text, "``a ` *b*``", .Code)
     expect_ink(ink, text, "_Abed_", .Emphasis)
-    expect_ink(ink, text, "~~~blood\n# Film\n[x](url)\n~~~", .Code)
+    expect_ink(ink, text, "~~~text\n# Film\n[x](url)\n~~~", .Code)
     expect_ink(ink, text, "*Study*", .Code)
     expect_ink(ink, text, "## Greendale", .Code)
 }
@@ -79,11 +65,11 @@ test "outline follows the parser across emoji, CRLF, setext and fenced code" {
 }
 
 test "reader renders GFM and keeps embedded HTML inert" {
-    let html = render_html("# Troy\n\n- [x] Record\n\n<script>alert(1)</script>")
+    let html = analyze_utf16("# Troy\n\n- [x] Record\n\n<script>alert(1)</script>").html
     assert html.contains("<h1>Troy</h1>")
     assert html.contains("checkbox")
     assert !html.contains("<script>")
-    assert render_html("").is_empty()
+    assert analyze_utf16("").html.is_empty()
 }
 
 test "headings, reading time and counts ignore destinations and images" {
@@ -122,4 +108,43 @@ test "zoom, external urls, untitled names, disambiguation and safe image paths" 
     assert safe_image_path("../secret.png").is_none()
     assert safe_image_path("/etc/passwd.png").is_none()
     assert safe_image_path("notes.txt").is_none()
+}
+
+test "tagged fences map normalized tokens to original bytes and UTF-16" {
+    let text = "🎥\r\n\r\n> ~~~ Py title\r\n> def film():\r\n>     return \"Abed 🎥\" # Troy\r\n> ~~~"
+    let ink = ink_for(text)
+    expect_ink(ink, text, "~~~ Py title", .Code)
+    expect_ink(ink, text, "def", .Keyword)
+    expect_ink(ink, text, "return", .Keyword)
+    expect_ink(ink, text, "\"Abed 🎥\"", .StringLit)
+    expect_ink(ink, text, "# Troy", .Comment)
+    let start = text.find("# Troy")?
+    let found = false
+    for mark in analyze_utf16(text).marks {
+        if mark.start == viewstate.units(text[0..start]) {
+            assert mark.length == 6 && mark.rgb == Ink.Comment.color() && !mark.bold
+            found = true
+        }
+    }
+    assert found
+}
+
+test "a multiline comment survives blank lines and ends at its fence" {
+    let text = "```js\n/* Troy\n\nAbed\n```\n\n```js\nconst film = 42\n```"
+    let ink = ink_for(text)
+    expect_ink(ink, text, "Abed", .Comment)
+    expect_ink(ink, text, "const", .Keyword)
+    expect_ink(ink, text, "42", .Number)
+}
+
+test "the reader colors only supported fences and keeps code inert" {
+    let plain = "`return`\n\n```greendale\nreturn 1\n```\n\n    return 2\n"
+    assert analyze_utf16(plain).html == md.to_html_with(plain, md.Options.gfm())
+    let page = analyze_utf16("${plain}\n```python title\nreturn \"</code></pre><script>&amp;🎥\"\n```\n\n~~~js\nconst troy = 3\n~~~").html
+    assert page.contains("<pre><code class=\"language-python\"><span")
+    assert page.contains(">return</span> ")
+    assert page.contains("&lt;/code&gt;&lt;/pre&gt;&lt;script&gt;&amp;amp;🎥")
+    assert !page.contains("<script>")
+    assert page.contains(">const</span>")
+    assert page.contains(">3</span>\n</code></pre>")
 }

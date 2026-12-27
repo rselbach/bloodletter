@@ -40,11 +40,12 @@ test "dragging across styled preview text selects in either direction and leaves
 
 test "long code lines stay intact and horizontal table scrolling moves every row together" {
     provide { ui.WindowHost } {
-        let text = "~~~\nGreendaleGreendaleGreendaleGreendaleGreendaleGreendaleGreendale\n~~~\n\nName | Class\n--- | ---\nTroy | GreendaleGreendaleGreendaleGreendaleGreendale"
+        let text = "~~~js\nconst studyGroup = [\"Troy\", \"Abed\", \"Annie\", \"Britta\", \"Shirley\", \"Jeff\"]\n~~~\n\nName | Class\n--- | ---\nTroy | GreendaleGreendaleGreendaleGreendaleGreendale"
         let a = Reader { tabs: [Tab.document("Film.md", text)], pictures: Map.new() }
         let w = ui.Scene.open<Msg>(256, 340.0, 460.0)
         let win = ui.Window.headless(.Light)
         let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.rect_of(page_id().index(0).child("clip").child("track")).is_some()
         let code = wide_id(0).index(0)
         assert w.rect_of(code.index(0)).is_some() && w.rect_of(code.index(1)).is_none()
         let id = page_id().index(2).child("clip")
