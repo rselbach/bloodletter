@@ -14,6 +14,7 @@ pub enum UpdateError {
     Invalid,
     Incompatible,
     Install,
+    Restart,
 }
 
 @derive(std.Json, Eq)

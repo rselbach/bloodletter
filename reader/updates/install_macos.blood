@@ -201,6 +201,7 @@ pub fn current_bundle_info() -> Option<MacBundleInfo> needs { std.sys.Process, U
         UpdateError.Invalid => { return .None }
         UpdateError.Incompatible => { return .None }
         UpdateError.Install => { return .None }
+        UpdateError.Restart => { return .None }
     }
     info.app_path = app_path
     .Some(move info)
@@ -214,6 +215,7 @@ pub fn macos_version() -> Option<str> needs { std.sys.Process } {
         UpdateError.Invalid => { return .None }
         UpdateError.Incompatible => { return .None }
         UpdateError.Install => { return .None }
+        UpdateError.Restart => { return .None }
     }
     let v = raw.trim()
     if !is_os_version(v) { return .None }
@@ -361,6 +363,10 @@ pub fn StagedMacUpdate.stage(
             cleanup_dir_quiet(directory)
             fail UpdateError.Install
         }
+        UpdateError.Restart => {
+            cleanup_dir_quiet(directory)
+            fail UpdateError.Restart
+        }
     }
     let _ = staged_ok
     StagedMacUpdate {
@@ -396,22 +402,36 @@ pub fn StagedMacUpdate.install(
         try {
             run_silent("/usr/bin/open", open_args)?
         } catch {
-            UpdateError.Invalid => {
-                let _ = try { macos_swap(s.candidate, s.app)? } catch { _ => () }
-                fail UpdateError.Install
-            }
-            UpdateError.Incompatible => {
-                let _ = try { macos_swap(s.candidate, s.app)? } catch { _ => () }
-                fail UpdateError.Install
-            }
-            UpdateError.Install => {
-                let _ = try { macos_swap(s.candidate, s.app)? } catch { _ => () }
-                fail UpdateError.Install
-            }
+            UpdateError.Invalid => { fail macos_restart_failure(mut s) }
+            UpdateError.Incompatible => { fail macos_restart_failure(mut s) }
+            UpdateError.Install => { fail macos_restart_failure(mut s) }
+            UpdateError.Restart => { fail macos_restart_failure(mut s) }
         }
     }
     cleanup_dir_quiet(s.directory)
     s.active = false
+}
+
+// After the swap, `s.app` holds the new bundle and `s.candidate` (inside
+// `s.directory`) holds the old one. Restore the old bundle if possible; if
+// rollback fails, keep `s.directory` (the old bundle) and mark the staged
+// update inactive so `close` preserves it for recovery.
+priv fn macos_restart_failure(mut s: StagedMacUpdate) -> UpdateError needs { UpdatesSys } {
+    let rolled_back = try {
+        macos_swap(s.candidate, s.app)?
+        true
+    } catch {
+        UpdateError.Invalid => false
+        UpdateError.Incompatible => false
+        UpdateError.Install => false
+        UpdateError.Restart => false
+    }
+    if rolled_back {
+        UpdateError.Install
+    } else {
+        s.active = false
+        UpdateError.Restart
+    }
 }
 
 pub fn StagedMacUpdate.close(move s: StagedMacUpdate) needs { std.os.Libc } {

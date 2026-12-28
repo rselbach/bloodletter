@@ -70,6 +70,11 @@ pub fn linux_installation_in(home: str, running_exe: str, euid: u32) -> Option<s
     for entry in listing.entries {
         if !is_known_linux_file(entry.name) { return .None }
     }
+    for name in LINUX_RUNTIME_FILES {
+        if !is_owned_posix(std.path.join(dir, name), POSIX_S_IFREG, euid) {
+            return .None
+        }
+    }
     .Some(dir)
 }
 

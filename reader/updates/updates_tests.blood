@@ -86,7 +86,23 @@ fn rejects_open(data: [u8], key: [u8; 32]) -> bool {
         UpdateError.Invalid => true
         UpdateError.Incompatible => true
         UpdateError.Install => true
+        UpdateError.Restart => true
     }
+}
+
+fn chmod_path(path: str, mode: str) -> bool needs { std.sys.Process } {
+    try {
+        let _ = std.sys.Process.run(std.sys.Command {
+            program: "/bin/chmod"
+            args: [mode.clone(), path.clone()]
+            cwd: ""
+            env: .None
+            stdout: .Null
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        })?
+        true
+    } catch { _ => false }
 }
 
 test "ed25519 signature verification matches linux test vector and rejects non-canonical base64" {
@@ -565,6 +581,43 @@ test "linux installation validator and tarball unpack enforce ownership and vers
         // Mismatched running binary path rejected.
         assert linux_installation_in(home, "/usr/bin/bloodletter", euid).is_none()
 
+        // Symlinked runtime file rejected.
+        let lib_path = std.path.join(dir, "libwgpu_native.so")
+        let lib_target = std.path.join(home, "libwgpu_native.so.target")
+        let lib_ready = try {
+            std.sys.Fs.write(lib_target, std.bytes.of_str("wgpu"))?
+            std.os.unlink(lib_path)?
+            std.os.symlink(lib_target, lib_path)?
+            true
+        } catch { _ => false }
+        assert lib_ready
+        assert linux_installation_in(home, exe, euid).is_none()
+        let lib_restored = try {
+            std.os.unlink(lib_path)?
+            std.sys.Fs.write(lib_path, std.bytes.of_str("wgpu"))?
+            true
+        } catch { _ => false }
+        assert lib_restored
+        assert linux_installation_in(home, exe, euid) == .Some(dir.clone())
+
+        // Group-writable or world-writable runtime file rejected.
+        assert chmod_path(lib_path, "0664")
+        assert linux_installation_in(home, exe, euid).is_none()
+        assert chmod_path(lib_path, "0646")
+        assert linux_installation_in(home, exe, euid).is_none()
+        assert chmod_path(lib_path, "0644")
+        assert linux_installation_in(home, exe, euid) == .Some(dir.clone())
+
+        // Missing runtime file rejected.
+        std.os.unlink_quiet(lib_path)
+        assert linux_installation_in(home, exe, euid).is_none()
+        let lib_rewritten = try {
+            std.sys.Fs.write(lib_path, std.bytes.of_str("wgpu"))?
+            true
+        } catch { _ => false }
+        assert lib_rewritten
+        assert linux_installation_in(home, exe, euid) == .Some(dir.clone())
+
         // Extra unknown file in runtime dir rejected.
         let extra = std.path.join(dir, "greendale.txt")
         let _ = try { std.sys.Fs.write(extra, std.bytes.of_str("extra"))? } catch { _ => () }
@@ -804,6 +857,85 @@ test "macOS StagedMacUpdate verifies codesign, plist, lipo and atomically swaps 
             false
         } catch { _ => true }
         assert sym_rejected
+
+        let _ = try { tmp.close()? } catch { _ => () }
+    }
+}
+
+test "macOS rollback failure preserves staged directory while successful rollback cleans it" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { std.sys.Host, std.os.Libc, UpdatesSys } {
+        let tmp = try { std.r#test.TempDir.with_prefix("bl-mac-rollback-")? } catch { _ => { assert false; return } }
+        let root = tmp.path()
+        let sample = std.bytes.of_str("Troy")
+        let release = example_release("0.0.2", 2u64, sample.view_of(), false)
+
+        // Successful rollback restores the old bundle and leaves staging active
+        // so close cleans up the new candidate.
+        let ok_dir = std.path.join(root, "stage-ok")
+        let ok_app = std.path.join(root, "ok.app")
+        let ok_candidate = std.path.join(ok_dir, "Bloodletter.app")
+        let ok_ready = try {
+            std.sys.Fs.make_dir_all(ok_candidate)?
+            std.sys.Fs.make_dir_all(ok_app)?
+            // Post-swap state: app holds the new bundle, candidate holds the old.
+            std.sys.Fs.write(std.path.join(ok_app, "marker"), std.bytes.of_str("new"))?
+            std.sys.Fs.write(std.path.join(ok_candidate, "marker"), std.bytes.of_str("old"))?
+            true
+        } catch { _ => false }
+        if !ok_ready {
+            let _ = try { tmp.close()? } catch { _ => () }
+            assert false
+            return
+        }
+        let ok_staged = StagedMacUpdate {
+            directory: ok_dir.clone()
+            app: ok_app.clone()
+            candidate: ok_candidate.clone()
+            release: release.clone()
+            requirement: ""
+            active: true
+        }
+        let ok_err = macos_restart_failure(mut ok_staged)
+        assert ok_err == UpdateError.Install
+        assert ok_staged.active
+        StagedMacUpdate.close(move ok_staged)
+        assert try { std.sys.Fs.exists(ok_app)? } catch { _ => false }
+        assert !(try { std.sys.Fs.exists(ok_dir)? } catch { _ => true })
+        let restored = try { std.sys.Fs.read_text(std.path.join(ok_app, "marker"))? } catch { _ => "" }
+        assert restored == "old"
+
+        // Failed rollback keeps the old bundle in the staging directory and
+        // marks the staged update inactive so close does not delete it.
+        let fail_dir = std.path.join(root, "stage-fail")
+        let fail_app = std.path.join(root, "missing.app")
+        let fail_candidate = std.path.join(fail_dir, "Bloodletter.app")
+        let fail_ready = try {
+            std.sys.Fs.make_dir_all(fail_candidate)?
+            std.sys.Fs.write(std.path.join(fail_candidate, "marker"), std.bytes.of_str("old"))?
+            true
+        } catch { _ => false }
+        if !fail_ready {
+            let _ = try { tmp.close()? } catch { _ => () }
+            assert false
+            return
+        }
+        let fail_staged = StagedMacUpdate {
+            directory: fail_dir.clone()
+            app: fail_app.clone()
+            candidate: fail_candidate.clone()
+            release: release.clone()
+            requirement: ""
+            active: true
+        }
+        let fail_err = macos_restart_failure(mut fail_staged)
+        assert fail_err == UpdateError.Restart
+        assert !fail_staged.active
+        StagedMacUpdate.close(move fail_staged)
+        assert try { std.sys.Fs.exists(fail_dir)? } catch { _ => false }
+        assert try { std.sys.Fs.exists(std.path.join(fail_candidate, "marker"))? } catch { _ => false }
+        let preserved = try { std.sys.Fs.read_text(std.path.join(fail_candidate, "marker"))? } catch { _ => "" }
+        assert preserved == "old"
 
         let _ = try { tmp.close()? } catch { _ => () }
     }

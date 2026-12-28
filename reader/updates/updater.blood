@@ -129,6 +129,10 @@ priv fn Updater.handle_feed_bytes(mut u: Updater, bytes: [u8]) needs { std.sys.P
             u.status = if u.manual_check { .Failed } else { .Idle }
             return
         }
+        UpdateError.Restart => {
+            u.status = if u.manual_check { .Failed } else { .Idle }
+            return
+        }
     }
 
     if std.os.target() is .MacOs {
@@ -146,6 +150,10 @@ priv fn Updater.handle_feed_bytes(mut u: Updater, bytes: [u8]) needs { std.sys.P
                 return
             }
             UpdateError.Install => {
+                u.status = if u.manual_check { .Failed } else { .Idle }
+                return
+            }
+            UpdateError.Restart => {
                 u.status = if u.manual_check { .Failed } else { .Idle }
                 return
             }
@@ -186,6 +194,10 @@ priv fn Updater.handle_feed_bytes(mut u: Updater, bytes: [u8]) needs { std.sys.P
                 u.status = if u.manual_check { .Failed } else { .Idle }
                 return
             }
+            UpdateError.Restart => {
+                u.status = if u.manual_check { .Failed } else { .Idle }
+                return
+            }
         }
         let .Some(item) = candidate else {
             u.status = .Current
@@ -223,6 +235,7 @@ priv fn Updater.handle_archive_bytes(mut u: Updater, move bytes: Vec<u8>) needs 
             UpdateError.Invalid => .None
             UpdateError.Incompatible => .None
             UpdateError.Install => .None
+            UpdateError.Restart => .None
         }
         match move staged {
             .Some(s) => {
@@ -341,6 +354,7 @@ pub fn Updater.install(mut u: Updater, reopen_paths: Option<Vec<str>>) -> bool n
         let .Some(staged) = std.Option.take(mut u.staged_mac) else {
             return reopen_paths.is_none()
         }
+        let restart_failed = false
         let ok = try {
             staged.install(u.current_build, reopen_paths)?
             true
@@ -348,12 +362,16 @@ pub fn Updater.install(mut u: Updater, reopen_paths: Option<Vec<str>>) -> bool n
             UpdateError.Invalid => false
             UpdateError.Incompatible => false
             UpdateError.Install => false
+            UpdateError.Restart => {
+                restart_failed = true
+                false
+            }
         }
         StagedMacUpdate.close(move staged)
         if !ok {
             u.deferred = false
             u.restart = false
-            u.status = .InstallFailed
+            u.status = if restart_failed { .RestartFailed } else { .InstallFailed }
             u.next_check = 0u64
             return false
         }
