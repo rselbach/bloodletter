@@ -1,5 +1,8 @@
 namespace reader
 
+const MAX_IMAGE_PIXELS: u64 = 16_777_216
+const MAX_IMAGE_SIDE: u64 = 8192
+
 @derive(Copy)
 struct Picture {
     id: ui.ImageId
@@ -7,18 +10,31 @@ struct Picture {
     height: f32
 }
 
+fn decode_svg(bytes: [u8]) -> Option<svg.Surface> {
+    let vp = svg.probe_svg_viewport(bytes, 0, 0) ?? { return .None }
+    if vp.width == 0 || vp.height == 0 || vp.width > MAX_IMAGE_SIDE || vp.height > MAX_IMAGE_SIDE ||
+        vp.width > MAX_IMAGE_PIXELS / vp.height {
+        return .None
+    }
+    .Some(svg.render(bytes, 0, 0) ?? { return .None })
+}
+
 fn upload(mut win: ui.Window, folder: str, path: str) -> Option<Picture>
     needs { std.os.Libc, std.sys.Fs, ui.WindowHost } {
     let bytes = core.read_local_image(folder, path)?
     let ext = std.text.ascii_lower_str(std.path.extension(path) ?? "")
     let (id, w, h) = if ext == "svg" {
-        let art = svg.render(bytes.view_of(), 0, 0) ?? { return .None }
+        let art = decode_svg(bytes.view_of()) ?? { return .None }
         (win.upload_image(art.pixels.view_of(), art.width, art.height), art.width, art.height)
     } else {
-        let art = image.decode(bytes.view_of(), image.Caps { max_pixels: 16_777_216 }) ?? { return .None }
+        let art = image.decode(bytes.view_of(), image.Caps { max_pixels: MAX_IMAGE_PIXELS }) ?? { return .None }
         (win.upload_image(art.pixels.view_of(), art.w.to_u64(), art.h.to_u64()), art.w.to_u64(), art.h.to_u64())
     }
-    if id.is_none() || w == 0 || h == 0 { return .None }
+    if id.is_none() { return .None }
+    if w == 0 || h == 0 {
+        win.release_image(id)
+        return .None
+    }
     .Some(Picture { id, width: w.to_f32(), height: h.to_f32() })
 }
 

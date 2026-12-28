@@ -101,6 +101,42 @@ test "a local image can be read but neither file nor directory symlinks are foll
     }
 }
 
+test "local SVG images decode at their intrinsic dimensions and aspect ratio" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.join("Greendale")?
+        std.os.mkdir_all(root)?
+        std.sys.write_text(std.path.join(root, "Troy.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><rect width=\"120\" height=\"80\" fill=\"#ff0000\"/></svg>")?
+        let bytes = core.read_local_image(root, "Troy.svg") ?? { assert false; return }
+        let art = decode_svg(bytes.view_of()) ?? { assert false; return }
+        assert art.width == 120 && art.height == 80 && art.pixels.len() == 120 * 80 * 4
+        std.sys.write_text(std.path.join(root, "Abed.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" viewBox=\"0 0 3 2\"><rect width=\"3\" height=\"2\"/></svg>")?
+        let wide = core.read_local_image(root, "Abed.svg") ?? { assert false; return }
+        let aspect = decode_svg(wide.view_of()) ?? { assert false; return }
+        assert aspect.width == 120 && aspect.height == 80
+    }
+}
+
+test "oversized SVG images are rejected before rasterizing past the pixel budget" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let root = dir.join("Greendale")?
+        std.os.mkdir_all(root)?
+        std.sys.write_text(std.path.join(root, "Troy.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10000\" height=\"10000\"><rect width=\"10000\" height=\"10000\"/></svg>")?
+        let bytes = core.read_local_image(root, "Troy.svg") ?? { assert false; return }
+        assert decode_svg(bytes.view_of()) is .None
+        std.sys.write_text(std.path.join(root, "Abed.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10000\" height=\"100\"><rect width=\"10000\" height=\"100\"/></svg>")?
+        let wide = core.read_local_image(root, "Abed.svg") ?? { assert false; return }
+        assert decode_svg(wide.view_of()) is .None
+    }
+}
+
 test "narrow layouts wrap long words and heading jumps skip the title" {
     let article = parse("# Troy\n\nGreendaleGreendaleGreendaleGreendaleGreendaleGreendale\n\n## Abed")
     let app = Reader { tabs: [Tab { editor: Editor.new(""), article: move article }], pictures: Map.new() }
