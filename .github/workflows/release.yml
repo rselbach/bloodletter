@@ -39,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install Blood 0.0.24 for Apple silicon
@@ -124,6 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install Linux build dependencies
@@ -202,17 +204,23 @@ jobs:
             assets+=("${file}" "${file}.sha256")
           done
           commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF}" --jq .sha)"
-          if [[ "${commit}" != "${BUILD_COMMIT}" ]]; then
+          if [[ "${commit}" != "${GITHUB_SHA}" || "${commit}" != "${BUILD_COMMIT}" ]]; then
             echo "::error::Release tag moved after checkout" >&2
             exit 1
           fi
           prerelease=false
           if [[ "${version}" == *-* ]]; then
             prerelease=true
+          else
+            assets+=("update.json")
           fi
-          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
-            --verify-tag --generate-notes --prerelease="${prerelease}" \
-            "${assets[@]}"
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --clobber "${assets[@]}"
+          else
+            gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+              --verify-tag --generate-notes --prerelease="${prerelease}" \
+              "${assets[@]}"
+          fi
 
   feed:
     needs: publish
@@ -244,15 +252,17 @@ jobs:
             tag="$(gh release view --json tagName --jq .tagName)"
             [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             source_run="$(gh run list --workflow release.yml --event push --branch "${tag}" \
-              --limit 1 --json databaseId,number,headSha --jq '.[0]')"
+              --status success --limit 1 --json databaseId,number,headSha --jq '.[0]')"
             run="$(jq -er .databaseId <<<"${source_run}")"
             build="$(jq -er .number <<<"${source_run}")"
             commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${tag}" --jq .sha)"
             jq -e --arg sha "${commit}" '.headSha == $sha' <<<"${source_run}"
           fi
-          gh run download "${run}" --name bloodletter-macos-arm64 --dir release
           mkdir site
-          mv release/update.json site/
+          if ! gh release download "${tag}" --pattern update.json --dir site 2>/dev/null; then
+            gh run download "${run}" --name bloodletter-macos-arm64 --dir release
+            mv release/update.json site/
+          fi
           jq -er '.payload | @base64d | fromjson' site/update.json > candidate.json
           jq -e --arg version "${tag#v}" --argjson build "${build}" \
             '.version == $version and .build == $build and .channel == "stable"' candidate.json

@@ -194,6 +194,7 @@ void bl_mac_launch_stop(void) {
         [NSAppleEventManager.sharedAppleEventManager removeEventHandlerForEventClass:kCoreEventClass andEventID:kAEOpenDocuments];
         if (g_queue) { @synchronized (g_queue) { [g_queue removeAllObjects]; } }
         if (g_menu_queue) { @synchronized (g_menu_queue) { [g_menu_queue removeAllObjects]; } }
+        for (NSMenuItem *old in g_injected) [old.menu removeItem:old];
         [g_injected removeAllObjects];
         g_handler = nil;
     }

@@ -130,7 +130,7 @@ int32_t bl_portal_begin(int32_t save, const uint8_t *bytes, size_t len) {
 int32_t bl_portal_poll(void) {
     if (!picker.bus) return FAILED;
     while (g_main_context_iteration(NULL, FALSE)) {}
-    if (g_dbus_connection_is_closed(picker.bus)) picker.status = FAILED;
+    if (picker.status == WAITING && g_dbus_connection_is_closed(picker.bus)) picker.status = FAILED;
     int status = picker.status;
     if (status < 0) finish();
     return status;
