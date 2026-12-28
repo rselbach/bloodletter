@@ -151,12 +151,13 @@ fn Clicks.press(mut c: Clicks, x: f32, y: f32, time: u64) {
 
 fn Reader.preview_input(mut a: Reader, win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent, page: ui.Rect) -> bool needs { ui.WindowHost } {
     let mods = ui.engine.mac_mods(ev.mods)
-    if ev.kind == ui.engine.EV_SCROLL && page.contains(a.pointer_x, a.pointer_y) && (mods.shift || ev.a != 0) {
+    let horizontal = ev.a != 0 && std.i32.abs(ev.a) > std.i32.abs(ev.b)
+    if ev.kind == ui.engine.EV_SCROLL && page.contains(a.pointer_x, a.pointer_y) && (mods.shift || horizontal) {
         if block_at(scene, a.tab().article.blocks.len(), a.pointer_y) is .Some(i) {
             let outer = scene.rect_of(page_id().index(i).child("clip"))
             if outer is .Some(clip) && scene.rect_of(wide_id(i)) is .Some(row) && row.w > clip.w {
                 let owner = a.tab().article.blocks[i].pan_owner
-                let delta = (if ev.a != 0 { ev.a } else { ev.b }).to_f32() / 16.0
+                let delta = (if horizontal { ev.a } else { ev.b }).to_f32() / 16.0
                 let pan = a.tab().article.blocks[owner].pan - delta / (row.w - clip.w)
                 a.tabs[a.index].article.blocks[owner].pan = std.num.clamp(pan, 0.0, 1.0)
                 scene.invalidate()

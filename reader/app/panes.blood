@@ -32,6 +32,11 @@ fn Reader.source_focused(a: Reader) -> bool {
     a.tab().mode == .Edit || (a.tab().mode == .Split && !a.tab().preview_focus)
 }
 
+priv fn Reader.end_drag(mut a: Reader) {
+    a.tabs[a.index].editor.dragging = false
+    a.tabs[a.index].article.preview.dragging = false
+}
+
 fn Reader.refresh_content(mut a: Reader, mut win: ui.Window, folder: str) -> bool
     needs { ui.WindowHost, std.os.Libc, std.sys.Fs } {
     let rev = a.tab().editor.doc.rev()
@@ -48,6 +53,9 @@ fn Reader.refresh_content(mut a: Reader, mut win: ui.Window, folder: str) -> boo
 }
 
 fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    // Prompts skip pane input, so a release or blur during a prompt would
+    // otherwise leave a selection drag armed after the prompt closes.
+    if !(a.prompt is .None) { a.end_drag() }
     // The host queues commits. Drain them even if focus moved in this batch.
     if ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_COMMIT {
         let input = win.event_input(ev, 0.0, 0.0)
@@ -81,6 +89,7 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
             if a.multiple { a.prompt = .Windows }
             else { a.request_quit() }
         }
+        if !(a.prompt is .None) { a.end_drag() }
         scene.invalidate()
         return
     }
@@ -140,6 +149,7 @@ fn route(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, ev: ui.eng
     let mode = a.tab().mode
     let zoom = a.tab().zoom
     let _ = win.route_event_with(ev, mut scene, mut a, draw, on)
+    if !(a.prompt is .None) { a.end_drag() }
     if a.prompt is .Files && ev.kind == ui.engine.EV_KEY {
         reveal_file_item(mut a, mut scene)
     }

@@ -73,6 +73,28 @@ test "long code lines stay intact and horizontal table scrolling moves every row
     }
 }
 
+test "preview pans horizontally only when horizontal motion dominates or Shift is held" {
+    provide { ui.WindowHost } {
+        let text = "~~~js\nconst studyGroup = [\"Troy\", \"Abed\", \"Annie\", \"Britta\", \"Shirley\", \"Jeff\"]\n~~~\n\nGreendale\n\nAbed\n\nTroy\n\nAnnie\n\nBritta\n\nShirley"
+        let a = Reader { tabs: [Tab.document("Film.md", text)], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(256, 340.0, 260.0)
+        let win = ui.Window.headless(.Light)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let row = w.rect_of(wide_id(0)) ?? { assert false; return }
+        route(mut a, mut win, mut w, pointer(ui.engine.EV_MOVE, row.x + 10.0, row.y + 5.0))
+        route(mut a, mut win, mut w, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: -160, b: 2, t_ns: 0 })
+        assert a.tab().article.blocks[0].pan > 0.0 && w.scroll_of(page_id()) == 0.0
+        a.tabs[0].article.blocks[0].pan = 0.0
+        route(mut a, mut win, mut w, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 2, a: 0, b: -160, t_ns: 0 })
+        assert a.tab().article.blocks[0].pan > 0.0 && w.scroll_of(page_id()) == 0.0
+        a.tabs[0].article.blocks[0].pan = 0.0
+        route(mut a, mut win, mut w, ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: 0, a: 2, b: -160, t_ns: 0 })
+        assert a.tab().article.blocks[0].pan == 0.0
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        assert w.scroll_of(page_id()) > 0.0
+    }
+}
+
 test "the text size control changes and resets zoom, About exposes version and links" {
     provide { ui.WindowHost } {
         let a = Reader { tabs: [Tab.document("Film.md", "Abed")], pictures: Map.new() }
