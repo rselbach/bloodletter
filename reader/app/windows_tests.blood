@@ -70,6 +70,49 @@ test "cancelling a quit keeps every window including a previously discarded draf
     }
 }
 
+test "external open into a blank draft resizes the editor for the single remaining tab" {
+    provide { ui.WindowHost, std.os.Libc, viewstate.SQLite, std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let state = temp.join("Greendale")?
+        std.os.mkdir_all(state)?
+        let path = temp.join("Troy.md")?
+        std.sys.write_text(path, "# Troy")?
+        assert viewstate.save(state, path, viewstate.Position { mode: .Edit })
+        let ws = Workspace { frames: [
+            Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], state)
+        ], drafts: 1, updater: updates.Updater.new(VERSION, BUILD) }
+        let single = ws.frames[0].a.tab().editor.visible
+        ws.receive_launch_paths(path)
+        assert ws.frames[0].a.tabs.len() == 1 && ws.frames[0].a.index == 0
+        assert ws.frames[0].a.tab().path == path && ws.frames[0].a.tab().mode == .Edit
+        assert ws.frames[0].a.tab().editor.visible == single
+        Workspace.close(move ws)
+    }
+}
+
+test "workspace ownership ignores empty paths and failed Save As destinations" {
+    provide { ui.WindowHost, std.os.Libc, viewstate.SQLite, std.sys.Host } {
+        let troy = "/Greendale/Study Room/Troy.md"
+        let abed = "/Greendale/Study Room/Abed.md"
+        let ws = Workspace { frames: [
+            Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], ""),
+            Frame.new(ui.Window.headless(.Light), [Tab.document(troy, "# Troy")], "")
+        ], updater: updates.Updater.new(VERSION, BUILD) }
+        assert ws.owner("").is_none()
+        assert ws.owner(troy) == .Some(1)
+        ws.frames[0].a.destination = abed.clone()
+        ws.frames[0].a.prompt = .ReplaceFile
+        assert ws.owner(abed) == .Some(0)
+        ws.frames[0].a.prompt = .Failed
+        assert ws.owner(abed).is_none()
+        ws.frames[0].a.destination = ""
+        ws.frames[0].a.prompt = .None
+        assert ws.owner(abed).is_none()
+        Workspace.close(move ws)
+    }
+}
+
 test "the close event handles single-window close and multi-window quit" {
     provide { ui.WindowHost } {
         let f = Frame.new(ui.Window.headless(.Light), [Tab.document("", "", 1)], "")

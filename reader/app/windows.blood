@@ -102,7 +102,11 @@ fn Workspace.busy(ws: Workspace) -> bool {
 }
 
 fn Workspace.owner(ws: Workspace, path: str) -> Option<u64> {
-    ws.frames.find_index { f => open_index(f.a.tabs, path).is_some() || f.a.destination == path }
+    if path.is_empty() { return .None }
+    ws.frames.find_index { f =>
+        open_index(f.a.tabs, path).is_some()
+        || (!f.a.destination.is_empty() && f.a.destination == path && f.a.prompt is .ReplaceFile | .Conflict)
+    }
 }
 
 fn Frame.choose(mut f: Frame, chooser: Chooser, paths: str) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
@@ -157,22 +161,30 @@ fn Frame.step(mut f: Frame, mut events: buf<ui.engine.HostEvent>, wait: u64)
     tick(mut f.a, mut f.win, mut f.scene, mut f.cache, mut events, wait)
 }
 
+fn Frame.remove_blank_draft(mut f: Frame) needs { ui.WindowHost } {
+    let _ = f.a.tabs.try_remove(0)
+    if f.a.index > 0 { f.a.index -= 1 }
+    if f.a.tabs.len() == 1 && f.a.tab().mode != .Read { f.a.resize_source(f.win, f.scene) }
+    f.scene.invalidate()
+}
+
+fn Workspace.receive_launch_paths(mut ws: Workspace, paths: str)
+    needs { ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
+    let target = ws.active
+    let blank_draft = ws.frames[target].a.tabs.len() == 1
+        && ws.frames[target].a.tabs[0].path.is_empty()
+        && !ws.frames[target].a.tabs[0].editor.dirty()
+        && ws.frames[target].a.tabs[0].editor.doc.text().is_empty()
+    ws.open_files(target, paths)
+    if blank_draft && ws.active == target && ws.frames[target].a.tabs.len() > 1 {
+        ws.frames[target].remove_blank_draft()
+    }
+}
+
 fn Workspace.launch(mut ws: Workspace) needs { Desktop, Xcb, std.Unsafe, ui.WindowHost, std.sys.Env, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
     if ws.quitting || ws.busy() { return }
     let .Some(paths) = platform_launch_poll() else { return }
-    if !paths.is_empty() {
-        let target = ws.active
-        let blank_draft = ws.frames[target].a.tabs.len() == 1
-            && ws.frames[target].a.tabs[0].path.is_empty()
-            && !ws.frames[target].a.tabs[0].editor.dirty()
-            && ws.frames[target].a.tabs[0].editor.doc.text().is_empty()
-        ws.open_files(target, paths)
-        if blank_draft && ws.active == target && ws.frames[target].a.tabs.len() > 1 {
-            let _ = ws.frames[target].a.tabs.try_remove(0)
-            if ws.frames[target].a.index > 0 { ws.frames[target].a.index -= 1 }
-            ws.frames[target].scene.invalidate()
-        }
-    }
+    if !paths.is_empty() { ws.receive_launch_paths(paths) }
     ws.frames[ws.active].present_window()
 }
 

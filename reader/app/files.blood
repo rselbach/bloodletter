@@ -41,7 +41,11 @@ fn Reader.save(mut a: Reader, path: str, mut win: ui.Window) needs { ui.WindowHo
             }
         }
     }
-    if !core.save_atomic(path, a.tab().editor.doc.text()) { a.prompt = .Failed; return }
+    if !core.save_atomic(path, a.tab().editor.doc.text()) {
+        a.destination = ""
+        a.prompt = .Failed
+        return
+    }
     if a.tab().path != path {
         a.checkpoint(true)
         a.tabs[a.index].pending = viewstate.Pending {}

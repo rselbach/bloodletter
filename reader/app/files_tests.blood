@@ -75,6 +75,34 @@ test "Save As copies unchanged source and only changes paths after successful re
     }
 }
 
+test "failed replacement clears the pending Save As destination" {
+    provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 800.0, 400.0)
+        let a = Reader { tabs: [Tab { editor: Editor.new(""), article: Article {} }], pictures: Map.new() }
+        let from = dir.join("Troy.md")?
+        let room = dir.join("Study Room")?
+        std.os.mkdir_all(room)?
+        let to = "$room/Abed.md"
+        a.state_dir = dir.join("Greendale")?
+        std.os.mkdir_all(a.state_dir)?
+        std.sys.write_text(from, "# Troy")?
+        std.sys.write_text(to, "# Abed")?
+        a.add(Tab.document(from, "# Troy"), mut win, mut w)
+        a.tabs[a.index].editor.insert("# ")
+        a.selected(.Save, to, mut win, mut w)
+        assert a.prompt is .ReplaceFile && a.destination == to
+        std.os.remove_all(room)?
+        a.save_requested = true
+        a.advance(mut win, mut w)
+        assert a.prompt is .Failed && a.destination.is_empty()
+        assert a.tab().path == from && a.tab().editor.dirty()
+        assert !std.sys.Fs.exists(to)?
+    }
+}
+
 test "Open commits only after a valid text selection and resets document navigation" {
     provide { std.sys.Host, std.os.Libc, viewstate.SQLite, ui.WindowHost } {
         let dir = std.r#test.TempDir.new()?
