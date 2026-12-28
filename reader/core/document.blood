@@ -14,7 +14,8 @@ pub fn step_zoom(current: i32, delta: i32) -> i32 {
 }
 
 pub fn is_external_url(url: str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")
+    let lower = std.text.ascii_lower_str(url)
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
 }
 
 pub fn read_document(path: str) -> Option<str> needs { std.sys.Fs } {
@@ -55,21 +56,27 @@ pub fn disambiguate_name(path: str, title: str, duplicate: |str| -> bool) -> str
     move name
 }
 
+priv fn safe_relative_path(path: str) -> bool {
+    if path.is_empty() || path.contains(":") || path.contains("\0") || path.contains("\\") { return false }
+    for part in path.split("/") {
+        if part.is_empty() || part == ".." { return false }
+    }
+    true
+}
+
 // Decode before checking path components. Never allow a URL, an absolute
 // path, a parent traversal, or a symlink to select a file outside the article.
 pub fn safe_image_path(dest: str) -> Option<str> {
     let path = ""
     std.url.decode_segment(dest, mut path) catch { std.Malformed { .. } => { return .None } }
-    if path.contains(":") || path.contains("\0") || path.contains("\\") { return .None }
-    for part in path.split("/") {
-        if part.is_empty() || part == ".." { return .None }
-    }
+    if !safe_relative_path(path) { return .None }
     let ext = std.text.ascii_lower_str(std.path.extension(path) ?? "")
     if !(ext is "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg") { return .None }
     .Some(move path)
 }
 
 pub fn read_local_image(folder: str, path: str) -> Option<std.bytes.Bytes> needs { std.os.Libc, std.sys.Fs } {
+    if !safe_relative_path(path) { return .None }
     let dir = std.os.DirFd.open_dir(folder) ?? { return .None }
     let parts = path.split("/")
     for i in 0..parts.len() - 1 {

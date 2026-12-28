@@ -132,9 +132,10 @@ priv fn Article.prose(mut a: Article, mut parser: md.Inlines, bytes: [u8]) -> Ce
     move s.cell
 }
 
-priv fn table_cell(mut parser: md.Inlines, text: [u8]) -> Cell {
+priv fn Article.table_cell(mut a: Article, mut parser: md.Inlines, text: [u8]) -> Cell {
     let s = InlineState {}
-    parser.parse_cell(text) { event => s.accept(event) }
+    let visible = core.parse_cell_prose(mut parser, text) { event => s.accept(event) }
+    a.words += core.count_words(visible)
     move s.cell
 }
 
@@ -143,7 +144,7 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
     let pan_owner = a.blocks.len()
     let header = Block { kind: .TableRow(true), depth, quote, pan_owner }
     for col in columns {
-        let cell = table_cell(mut parser, col.cell.slice(text))
+        let cell = a.table_cell(mut parser, col.cell.slice(text))
         cell.align = col.align
         header.cells.push(move cell)
     }
@@ -157,7 +158,7 @@ fn Article.table(mut a: Article, mut parser: md.Inlines, text: [u8], columns: [m
         md.split_table_row(row, mut spans)
         let block = Block { kind: .TableRow(false), depth, quote, pan_owner }
         for i in 0..columns.len {
-            let cell = if i < spans.len() { table_cell(mut parser, spans[i].slice(row)) } else { Cell {} }
+            let cell = if i < spans.len() { a.table_cell(mut parser, spans[i].slice(row)) } else { Cell {} }
             cell.align = columns[i].align
             block.cells.push(move cell)
         }
@@ -207,7 +208,6 @@ fn parse(source: str) -> Article {
                 b.cells.push(move cell)
             }
             .Table { text, layout } => {
-                a.words += core.count_words(utf8(text.slice(batch.text)))
                 a.table(mut parser, text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, depth, block.quoted)
                 marker = ""
                 task = .None

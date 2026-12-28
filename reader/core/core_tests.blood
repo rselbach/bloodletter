@@ -110,6 +110,36 @@ test "zoom, external urls, untitled names, disambiguation and safe image paths" 
     assert safe_image_path("notes.txt").is_none()
 }
 
+test "table word counts use parsed cells and skip delimiter rows" {
+    let source = "| Name | Role |\n| :--- | ---: |\n| [Troy](greendale.md) | ![Campus](campus.svg) Abed |\n| **Film** | `TV` |"
+    assert analyze_utf16(source).words == 6
+}
+
+test "prose ignores line breaks inside image alt text" {
+    let visible = "untouched"
+    parse_blocks("![Troy\nAbed](campus.svg)") { block, batch, mut parser =>
+        match block.event {
+            .Para { text, .. } => visible = prose_text(mut parser, text.slice(batch.text))
+            _ => ()
+        }
+    }
+    assert visible.is_empty()
+}
+
+test "analysis normalizes heading labels and empty headings add no words" {
+    let page = analyze_utf16("###\n\n##   Study   Group  ")
+    assert page.headings.len() == 2
+    assert page.headings[0].label == "Untitled"
+    assert page.headings[1].label == "Study Group"
+    assert page.words == 2
+}
+
+test "external url schemes are matched case-insensitively" {
+    assert is_external_url("HTTPS://greendale.edu") && is_external_url("Http://greendale.edu")
+    assert is_external_url("Mailto:troy@greendale.edu") && is_external_url("MAILTO:troy@greendale.edu")
+    assert !is_external_url("JavaScript:alert(1)") && !is_external_url("FILE:///etc/passwd")
+}
+
 test "tagged fences map normalized tokens to original bytes and UTF-16" {
     let text = "🎥\r\n\r\n> ~~~ Py title\r\n> def film():\r\n>     return \"Abed 🎥\" # Troy\r\n> ~~~"
     let ink = ink_for(text)

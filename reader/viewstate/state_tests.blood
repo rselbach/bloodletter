@@ -49,6 +49,25 @@ test "upgrade the original macOS database without resetting other documents" {
     }
 }
 
+test "pending writes keep their deadline when the document path is missing" {
+    provide { SQLite, std.sys.Host, std.os.Libc } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let dir = temp.join("Greendale")?
+        std.os.mkdir_all(dir)?
+        let pending = Pending {}
+        pending.update(Position { mode: .Edit })
+        let deadline = pending.deadline
+        assert deadline != 0
+        pending.write("", "/Troy.md", true)
+        assert pending.deadline == deadline
+        pending.write(dir, "", true)
+        assert pending.deadline == deadline
+        pending.write(dir, "/Troy.md", true)
+        assert pending.deadline == 0 && load(dir, "/Troy.md")? == .Some(Position { mode: .Edit })
+    }
+}
+
 test "failed writes retain the latest position and never replace a damaged database" {
     provide { SQLite, std.sys.Host, std.os.Libc } {
         let temp = std.r#test.TempDir.new()?

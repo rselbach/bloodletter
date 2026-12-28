@@ -71,10 +71,10 @@ pub fn Pending.update(mut pending: Pending, p: Position) {
 }
 
 pub fn Pending.write(mut pending: Pending, dir: str, path: str, flush: bool) needs { SQLite } {
+    if dir.is_empty() || path.is_empty() { return }
     if pending.deadline == 0 || (!flush && std.perf.now_ns() < pending.deadline) { return }
     let .Some(p) = pending.previous else { return }
     pending.deadline = 0
-    if dir.is_empty() || path.is_empty() { return }
     if !save(dir, path, p) {
         // Keep edits responsive if the database is busy or unavailable.
         pending.deadline = std.perf.now_ns() + 5_000_000_000

@@ -13,26 +13,51 @@ pub struct Analysis {
     words: u64 = 0
 }
 
+priv struct Prose {
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    images: u64 = 0
+}
+
+priv fn Prose.token(mut p: Prose, token: md.Inline) {
+    match token {
+        .Image { .. } => p.images += 1
+        .EndImage => p.images -= 1
+        .Text { text } | .Code { text } | .Autolink { text, .. } if p.images == 0 => p.out.push_bytes(text)
+        .Break { .. } if p.images == 0 => p.out.push_str(" ")
+        _ => ()
+    }
+}
+
+priv fn Prose.finish(move p: Prose) -> str {
+    p.out.into_str_lossy()
+}
+
 // Inline events keep link labels while dropping link targets, emphasis
 // delimiters and the alternative text of successfully parsed images.
 pub fn parse_prose(mut inlines: md.Inlines, bytes: [u8], each: |md.Inline| -> ()) -> str {
-    let out = std.bytes.Bytes.new()
-    let images: u64 = 0
+    let prose = Prose {}
     inlines.parse(bytes) { token =>
-        match token {
-            .Image { .. } => images += 1
-            .EndImage => images -= 1
-            .Text { text } | .Code { text } | .Autolink { text, .. } if images == 0 => out.push_bytes(text)
-            .Break { .. } => out.push_str(" ")
-            _ => ()
-        }
+        prose.token(token)
         each(token)
     }
-    out.into_str_lossy()
+    prose.finish()
 }
 
 pub fn prose_text(mut inlines: md.Inlines, bytes: [u8]) -> str {
     parse_prose(mut inlines, bytes) { _ => () }
+}
+
+pub fn parse_cell_prose(mut inlines: md.Inlines, cell: [u8], each: |md.Inline| -> ()) -> str {
+    let prose = Prose {}
+    inlines.parse_cell(cell) { token =>
+        prose.token(token)
+        each(token)
+    }
+    prose.finish()
+}
+
+pub fn cell_prose_text(mut inlines: md.Inlines, cell: [u8]) -> str {
+    parse_cell_prose(mut inlines, cell) { _ => () }
 }
 
 pub fn count_words(text: str) -> u64 {
@@ -133,10 +158,31 @@ pub fn analyze_utf16(source: str) -> Analysis {
                 analysis.words += count_words(block.code)
                 reader.code(block)
             }
-            .Table { text, .. } => analysis.words += count_words(std.text.from_utf8_slice(text.slice(batch.text)) ?? "")
+            .Table { text, layout } => {
+                let table = text.slice(batch.text)
+                let columns = batch.columns[layout.start..layout.end]
+                for col in columns {
+                    analysis.words += count_words(cell_prose_text(mut inlines, col.cell.slice(table)))
+                }
+                let pos = layout.body
+                let spans: Vec<md.Span> = []
+                while pos < table.len() {
+                    let end = std.bytes.find_byte(table, pos, table.len(), 10)
+                    let row = table[pos..end]
+                    spans.clear()
+                    md.split_table_row(row, mut spans)
+                    for i in 0..columns.len() {
+                        if i < spans.len() {
+                            analysis.words += count_words(cell_prose_text(mut inlines, spans[i].slice(row)))
+                        }
+                    }
+                    pos = end + 1
+                }
+            }
             .Heading { level, text } => {
-                let label = prose_text(mut inlines, text.slice(batch.text))
-                analysis.words += count_words(label)
+                let raw = prose_text(mut inlines, text.slice(batch.text))
+                analysis.words += count_words(raw)
+                let label = normalize_heading_label(raw)
                 if block.span.start >= byte {
                     offset += viewstate.units(source[byte..block.span.start])
                     byte = block.span.start

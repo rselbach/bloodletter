@@ -4,8 +4,8 @@ test "reading time uses the same prose rules as macOS" {
     assert parse("# *Troy* and [Abed](greendale.md)\n\n![Campus at dusk](greendale.svg)").words == 3
     assert parse("Green**dale** · Community — College\n\n- [x] `Film club`").words == 5
     assert parse("~~~\nTroy\tBarnes\n~~~").words == 2
-    // macOS counts the table event as source, including both delimiter tokens.
-    assert parse("| Study | Room |\n| --- | --- |\n| Troy | Abed |").words == 6
+    // Tables count parsed cell prose and skip delimiter rows.
+    assert parse("| Study | Room |\n| --- | --- |\n| Troy | Abed |").words == 4
 }
 
 test "position counts graphemes and tabs from the logical line, including a reversed selection" {

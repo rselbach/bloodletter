@@ -61,6 +61,13 @@ test "links are explicit, HTML is text and image alt text stays separate" {
     assert !core.is_external_url("file:///tmp/Troy") && !core.is_external_url("javascript:void(0)")
 }
 
+test "table word counts agree with the HTML analysis" {
+    let text = "| Name | Role |\n| :--- | ---: |\n| [Troy](greendale.md) | ![Campus](campus.svg) Abed |\n| **Film** | `TV` |"
+    let article = parse(text)
+    let page = core.analyze_utf16(text)
+    assert article.words == 6 && page.words == 6
+}
+
 test "image paths are checked after decoding and keep plus signs" {
     assert core.safe_image_path("./Greendale/Film%20+%20TV.SVG") is .Some(p) && p == "./Greendale/Film + TV.SVG"
     for path in ["//example.com/troy.jpg", "/troy.jpg", "../troy.jpg", "Abed/%2e%2e%2ftroy.jpg",
@@ -80,9 +87,17 @@ test "a local image can be read but neither file nor directory symlinks are foll
         std.sys.write_text(image_file, "Greendale")?
         std.os.symlink(image_file, std.path.join(root, "Abed.png"))?
         std.os.symlink(gallery, std.path.join(root, "AV"))?
+        let parent = std.path.parent(root) ?? { assert false; return }
+        std.sys.write_text(std.path.join(parent, "Abed.png"), "Greendale")?
+        std.sys.write_text(std.path.join(root, "Film:Troy.png"), "Greendale")?
+        std.sys.write_text(std.path.join(root, "Film\\Troy.png"), "Greendale")?
         assert core.read_local_image(root, "Film/Troy.png") is .Some(data) && data.len() == 9
         assert core.read_local_image(root, "Abed.png").is_none()
         assert core.read_local_image(root, "AV/Troy.png").is_none()
+        for path in ["", "../Abed.png", "/Film/Troy.png", "Film//Troy.png", "Film/",
+            "Film:Troy.png", "Film\\Troy.png", "Film/Troy.png\0"] {
+            assert core.read_local_image(root, path).is_none()
+        }
     }
 }
 
