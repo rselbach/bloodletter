@@ -39,6 +39,88 @@ fn Frame.advance(mut f: Frame) needs { ui.WindowHost, std.sys.Fs, std.os.Libc, v
     f.scene.invalidate()
 }
 
+const PROMPT_GUARD_NS: u64 = 400_000_000
+
+fn prompt_kind(p: Prompt) -> u8 {
+    match p {
+        .None => 0
+        .Files => 1
+        .About => 2
+        .Updates => 3
+        .Windows => 4
+        .Reviewing => 5
+        .Close => 6
+        .Conflict => 7
+        .ReplaceFile => 8
+        .Failed => 9
+        .OpenFailed => 10
+        .AlreadyOpen => 11
+        .WindowFailed => 12
+        .Busy => 13
+        .Unavailable => 14
+        .Choose(c) => if c is .Open { 15 } else { 16 }
+        .Waiting(c) => if c is .Open { 17 } else { 18 }
+    }
+}
+
+fn confirmation_prompt(p: Prompt) -> bool {
+    !(p is .None | .Files | .About | .Updates)
+}
+
+fn event_time(ev: ui.engine.HostEvent) -> u64 {
+    if ev.t_ns != 0 { ev.t_ns } else { std.perf.now_ns() }
+}
+
+fn event_guarded(a: Reader, ev: ui.engine.HostEvent) -> bool {
+    if !confirmation_prompt(a.prompt) { return false }
+    if (ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT)
+        && (ev.mods & ui.engine.MOD_REPEAT) != 0 {
+        return true
+    }
+    if !(ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP || ev.kind == ui.engine.EV_A11Y_ACTION) {
+        return false
+    }
+    let guard = a.prompt_guard_ns
+    if guard == 0 { return false }
+    let now = event_time(ev)
+    now >= guard && now - guard < PROMPT_GUARD_NS
+}
+
+fn process_events(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: FrameCache,
+    events: [ui.engine.HostEvent], count: u64)
+    needs { Portal, ui.WindowHost, std.sys.Fs, std.os.Libc, viewstate.SQLite } {
+    for i in 0..count {
+        let ev = events[i]
+        if ev.kind == ui.engine.EV_FOCUS {
+            cache.focused = true
+            cache.ime = ui.ImeCursor.inactive()
+        }
+        if event_guarded(a, ev) { continue }
+        let prompt = a.prompt
+        let index = a.index
+        let tabs = a.tabs.len()
+        let waiting = a.prompt is .Waiting(_)
+        let reviewing = a.next is .Quit(_) || a.prompt is .Reviewing
+        route(mut a, mut win, mut scene, ev)
+        if waiting && !(a.prompt is .Waiting(_)) { cancel_dialog() }
+        if a.save_requested || (a.prompt is .None && !(a.next is .Stay)) {
+            a.advance(mut win, mut scene)
+            scene.invalidate()
+        }
+        let changed = a.index != index || a.tabs.len() != tabs || prompt_kind(prompt) != prompt_kind(a.prompt)
+        if changed {
+            if confirmation_prompt(prompt) && confirmation_prompt(a.prompt) {
+                a.prompt_guard_ns = event_time(ev)
+            } else {
+                a.prompt_guard_ns = 0
+            }
+            break
+        }
+        if !(a.action is .None) || (a.quit && !(a.prompt is .Reviewing)) { break }
+        if reviewing && !a.quit && a.next is .Stay { break }
+    }
+}
+
 fn Reader.ime_cursor(a: Reader, scene: ui.Scene<Msg>) -> ui.ImeCursor {
     if !(a.prompt is .None) || !a.source_focused() { return ui.ImeCursor.inactive() }
     let e = a.tab().editor
@@ -66,7 +148,8 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
     } else { .None }
     cache.outline = a.tab().outline
     if a.refresh_content(mut win, cache.folder) { scene.invalidate() }
-    if (a.prompt is .About | .Updates) && a.about_icon.is_none() {
+    if (a.prompt is .About | .Updates) && !a.about_icon_tried && a.about_icon.is_none() {
+        a.about_icon_tried = true
         a.about_icon = upload_about_icon(mut win)
         if a.about_icon.is_some() { scene.invalidate() }
     }
@@ -91,22 +174,7 @@ fn tick(mut a: Reader, mut win: ui.Window, mut scene: ui.Scene<Msg>, mut cache: 
     a.checkpoint(false)
     let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
     let count = win.poll_window(wait, mut into, mut scene, ui.OutlineText {})
-    for i in 0..count {
-        if events[i].kind == ui.engine.EV_FOCUS {
-            cache.focused = true
-            cache.ime = ui.ImeCursor.inactive()
-        }
-        let waiting = a.prompt is .Waiting(_)
-        let reviewing = a.next is .Quit(_) || a.prompt is .Reviewing
-        route(mut a, mut win, mut scene, events[i])
-        if waiting && !(a.prompt is .Waiting(_)) { cancel_dialog() }
-        if a.save_requested || (a.prompt is .None && !(a.next is .Stay)) {
-            a.advance(mut win, mut scene)
-            scene.invalidate()
-        }
-        if !(a.action is .None) || (a.quit && !(a.prompt is .Reviewing)) { break }
-        if reviewing && !a.quit && a.next is .Stay { break }
-    }
+    process_events(mut a, mut win, mut scene, mut cache, into, count)
     navigate(mut a, mut scene)
     if external(a.url) {
         let url = a.url.clone()

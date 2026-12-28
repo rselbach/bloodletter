@@ -1,5 +1,14 @@
 namespace reader
 
+priv fn pointer_event(kind: u32, rect: ui.Rect, time: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent {
+        kind, mods: 0,
+        a: ((rect.x + rect.w * 0.5) * 16.0).to_i32(),
+        b: ((rect.y + rect.h * 0.5) * 16.0).to_i32(),
+        t_ns: time
+    }
+}
+
 test "Ctrl+T and Ctrl+Tab keep separate edits, selections, undo history and view settings" {
     provide { ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
         let win = ui.Window.headless(.Light)
@@ -140,6 +149,79 @@ test "preview and outline scrolling survive switching to a different document" {
         a.restore_view(mut w)
         assert w.scroll_of(page_id()) == page
         assert w.scroll_of(body_id().child("outline")) == list
+    }
+}
+
+test "queued quit-review confirmations only resolve the first dirty tab" {
+    provide { Portal, ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
+        let a = Reader { tabs: [Tab.document("", "", 1), Tab.document("", "", 2), Tab.document("", "", 3)],
+            index: 2, pictures: Map.new() }
+        a.tabs[2].editor.insert("Abed")
+        a.tabs[1].editor.insert("Troy")
+        a.request_quit()
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let discard = confirm_options_id().child("Discard")
+        let .Some(rect) = w.rect_of(discard) else { assert false; return }
+        let cache = FrameCache {}
+        let t = 1_000_000_000
+        let batch: [ui.engine.HostEvent; 4] = [
+            pointer_event(ui.engine.EV_DOWN, rect, t),
+            pointer_event(ui.engine.EV_UP, rect, t + 1),
+            pointer_event(ui.engine.EV_DOWN, rect, t + 2),
+            pointer_event(ui.engine.EV_UP, rect, t + 3),
+        ]
+        process_events(mut a, mut win, mut w, mut cache, batch, 4)
+        assert a.index == 1 && a.prompt is .Close && !a.quit && a.next is .Quit(0)
+        assert a.tabs[2].editor.doc.text() == "Abed" && a.tabs[1].editor.doc.text() == "Troy"
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let rapid: [ui.engine.HostEvent; 2] = [
+            pointer_event(ui.engine.EV_DOWN, rect, t + 20_000_000),
+            pointer_event(ui.engine.EV_UP, rect, t + 21_000_000),
+        ]
+        process_events(mut a, mut win, mut w, mut cache, rapid, 2)
+        assert a.index == 1 && a.prompt is .Close && !a.quit && a.next is .Quit(0)
+        let fresh: [ui.engine.HostEvent; 2] = [
+            pointer_event(ui.engine.EV_DOWN, rect, t + 600_000_000),
+            pointer_event(ui.engine.EV_UP, rect, t + 601_000_000),
+        ]
+        process_events(mut a, mut win, mut w, mut cache, fresh, 2)
+        assert a.quit && a.prompt is .None
+    }
+}
+
+test "removing a non-active tab clears dragged tab state" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
+        let a = Reader { tabs: [Tab.document("Troy.md", ""), Tab.document("Abed.md", ""),
+            Tab.document("Annie.md", "")], index: 1, pictures: Map.new() }
+        a.dragged_tab = .Some(0)
+        a.remove_tab(2, mut win, mut w)
+        assert a.tabs.len() == 2 && a.index == 1 && a.dragged_tab is .None
+    }
+}
+
+test "queued close clicks in one batch do not close the shifted neighbor tab" {
+    provide { Portal, ui.WindowHost, std.sys.Host, std.os.Libc, viewstate.SQLite } {
+        let win = ui.Window.headless(.Light)
+        let w = ui.Scene.open<Msg>(128, 850.0, 480.0)
+        let a = Reader { tabs: [Tab.document("Troy.md", ""), Tab.document("Abed.md", ""),
+            Tab.document("Annie.md", "")], pictures: Map.new() }
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let close = window_id().child("tabs").index(1).child("close")
+        let .Some(rect) = w.rect_of(close) else { assert false; return }
+        let cache = FrameCache {}
+        let batch: [ui.engine.HostEvent; 4] = [
+            pointer_event(ui.engine.EV_DOWN, rect, 1_000_000_000),
+            pointer_event(ui.engine.EV_UP, rect, 1_000_000_001),
+            pointer_event(ui.engine.EV_DOWN, rect, 1_000_000_002),
+            pointer_event(ui.engine.EV_UP, rect, 1_000_000_003),
+        ]
+        process_events(mut a, mut win, mut w, mut cache, batch, 4)
+        assert a.tabs.len() == 2 && a.index == 0
+        assert a.tabs[0].path == "Troy.md" && a.tabs[1].path == "Annie.md"
     }
 }
 

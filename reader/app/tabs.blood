@@ -85,6 +85,7 @@ fn Reader.close_tab(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Sce
 
 fn Reader.remove_tab(mut a: Reader, i: u64, mut win: ui.Window, mut scene: ui.Scene<Msg>)
     needs { ui.WindowHost } {
+    a.dragged_tab = .None
     if a.tabs.len() == 1 { a.quit = true; return }
     let _ = a.tabs.try_remove(i)
     if a.index == i {
@@ -184,6 +185,7 @@ fn Reader.tab_drag(mut a: Reader, scene: ui.Scene<Msg>, ev: ui.engine.HostEvent)
     }
     if ev.kind == ui.engine.EV_UP && a.dragged_tab is .Some(i) {
         a.dragged_tab = .None
+        if i >= a.tabs.len() { return }
         let size = scene.vp()
         if a.pointer_x < 0.0 || a.pointer_x >= size.w || a.pointer_y < 0.0 || a.pointer_y >= size.h {
             a.next = .Select(i)

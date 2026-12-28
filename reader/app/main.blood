@@ -36,6 +36,7 @@ struct Reader {
     pointer_y: f32 = 0.0
     images_rev: u64 = std.u64.MAX
     prompt: Prompt = .None
+    prompt_guard_ns: u64 = 0
     menu_target: ui.Id = ui.Id.none()
     save_requested: bool = false
     destination: str = ""
@@ -52,6 +53,7 @@ struct Reader {
     update_download_url: str = ""
     quit: bool = false
     about_icon: Option<ui.ImageId> = .None
+    about_icon_tried: bool = false
     pictures: Map<str, Option<Picture>>
     scroll: f32 = 0.0
     section: Option<bool> = .None
