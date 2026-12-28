@@ -143,6 +143,125 @@ test "word movement and deletion stop at Markdown delimiters" {
     assert e.key(.Right, ui.Mods { cmd: true, shift: true }) && e.start() == 2 && e.end() == 6
 }
 
+test "soft wrapping avoids space-only rows and preserves source offsets" {
+    let e = Editor.new("hello world")
+    e.columns = 5
+    e.reflow()
+    assert e.rows.len() == 2
+    assert e.doc.text()[e.rows[0].start..e.rows[0].end] == "hello "
+    assert e.doc.text()[e.rows[1].start..e.rows[1].end] == "world"
+    assert e.rows[0].start == 0 && e.rows[0].end == e.rows[1].start && e.rows[1].end == e.doc.len()
+    let f = Editor.new("hello world hello")
+    f.columns = 5
+    f.reflow()
+    assert f.rows.len() == 3
+    assert f.doc.text()[f.rows[0].start..f.rows[0].end] == "hello "
+    assert f.doc.text()[f.rows[1].start..f.rows[1].end] == "world "
+    assert f.doc.text()[f.rows[2].start..f.rows[2].end] == "hello"
+    let spaced = Editor.new("hello  world")
+    spaced.columns = 5
+    spaced.reflow()
+    assert spaced.rows.len() == 2
+    assert spaced.doc.text()[spaced.rows[0].start..spaced.rows[0].end] == "hello  "
+    assert spaced.doc.text()[spaced.rows[1].start..spaced.rows[1].end] == "world"
+    let many = Editor.new("Troy   Abed")
+    many.columns = 5
+    many.reflow()
+    assert many.rows.len() == 2
+    assert many.doc.text()[many.rows[0].start..many.rows[0].end] == "Troy   "
+    assert many.doc.text()[many.rows[1].start..many.rows[1].end] == "Abed"
+    let wide = Editor.new("中文字")
+    wide.columns = 4
+    wide.reflow()
+    assert wide.rows.len() == 2
+    assert wide.doc.text()[wide.rows[0].start..wide.rows[0].end] == "中文"
+    assert wide.doc.text()[wide.rows[1].start..wide.rows[1].end] == "字"
+    let mixed = Editor.new("中 文")
+    mixed.columns = 3
+    mixed.reflow()
+    assert mixed.rows.len() == 2
+    assert mixed.doc.text()[mixed.rows[0].start..mixed.rows[0].end] == "中 "
+    assert mixed.doc.text()[mixed.rows[1].start..mixed.rows[1].end] == "文"
+    let tabbed = Editor.new("Troy\tAbed")
+    tabbed.columns = 5
+    tabbed.reflow()
+    assert tabbed.rows.len() == 2
+    assert tabbed.doc.text()[tabbed.rows[0].start..tabbed.rows[0].end] == "Troy\t"
+    assert tabbed.doc.text()[tabbed.rows[1].start..tabbed.rows[1].end] == "Abed"
+    let leading = Editor.new("\tTroy")
+    leading.columns = 5
+    leading.reflow()
+    assert leading.rows.len() == 2
+    assert leading.rows[0].end == leading.rows[1].start && leading.rows[1].end == leading.doc.len()
+    assert leading.doc.text()[leading.rows[0].start..leading.rows[0].end] == "\tT"
+    assert leading.doc.text()[leading.rows[1].start..leading.rows[1].end] == "roy"
+}
+
+priv fn editor_click(x: f32, y: f32) -> ui.engine.HostEvent {
+    ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: 0, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: 0
+    }
+}
+
+test "pointer clicks use the true midpoint of wide graphemes and tabs" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Light)
+        let g = Grid { left: 0.0, cell: 10.0, height: 20.0, face: font(ui.FACE_MONO, 16.0) }
+        let bounds = ui.Rect.new(0.0, 0.0, 400.0, 300.0)
+        let y = INSET + g.height * 0.5
+        let plain = Editor.new("Troy")
+        plain.reflow()
+        let _ = plain.input(win, g, bounds, editor_click(2.5, y))
+        assert plain.selection.caret == 0
+        let _ = plain.input(win, g, bounds, editor_click(7.5, y))
+        assert plain.selection.caret == 1
+        let wide = Editor.new("中🎥")
+        wide.reflow()
+        let _ = wide.input(win, g, bounds, editor_click(7.5, y))
+        assert wide.selection.caret == 0
+        let _ = wide.input(win, g, bounds, editor_click(12.5, y))
+        assert wide.selection.caret == 3
+        let _ = wide.input(win, g, bounds, editor_click(27.5, y))
+        assert wide.selection.caret == 3
+        let _ = wide.input(win, g, bounds, editor_click(32.5, y))
+        assert wide.selection.caret == 7
+        let tabbed = Editor.new("\tTroy")
+        tabbed.reflow()
+        let _ = tabbed.input(win, g, bounds, editor_click(17.5, y))
+        assert tabbed.selection.caret == 0
+        let _ = tabbed.input(win, g, bounds, editor_click(22.5, y))
+        assert tabbed.selection.caret == 1
+    }
+}
+
+test "selection highlight adds a cell only at real line breaks" {
+    provide { ui.WindowHost } {
+        let a = Reader { tabs: [Tab.document("", "Troy Abed", 1)], pictures: Map.new() }
+        let w = ui.Scene.open<Msg>(128, 400.0, 174.0 + STATUS_HEIGHT)
+        let win = ui.Window.headless(.Light)
+        a.resize_source(win, w)
+        a.tabs[0].editor.columns = 5
+        a.tabs[0].editor.reflow()
+        a.tabs[0].editor.hit(0, 0, false)
+        a.tabs[0].editor.hit(1, 5, true)
+        let _ = w.step_with(a, mut win, ui.OutlineText {}, draw)
+        let source = body_id().child("panes").child("source")
+        let first = w.rect_of(source.index(0).child("mark").child("ink")) ?? { assert false; return }
+        let second = w.rect_of(source.index(1).child("mark").child("ink")) ?? { assert false; return }
+        assert first.w > 4.5 * a.grid.cell && first.w < 5.5 * a.grid.cell
+        assert second.w > 3.5 * a.grid.cell && second.w < 4.5 * a.grid.cell
+        let b = Reader { tabs: [Tab.document("", "Troy\nAbed", 1)], pictures: Map.new() }
+        let w2 = ui.Scene.open<Msg>(128, 400.0, 174.0 + STATUS_HEIGHT)
+        b.resize_source(win, w2)
+        b.tabs[0].editor.hit(0, 0, false)
+        b.tabs[0].editor.hit(1, 4, true)
+        let _ = w2.step_with(b, mut win, ui.OutlineText {}, draw)
+        let source2 = body_id().child("panes").child("source")
+        let line = w2.rect_of(source2.index(0).child("mark").child("ink")) ?? { assert false; return }
+        assert line.w > 4.5 * b.grid.cell && line.w < 5.5 * b.grid.cell
+    }
+}
+
 test "composition stays outside the document until committed and undoes as one edit" {
     provide { ui.WindowHost } {
         let a = Reader { tabs: [Tab.document("Film.md", "Troy")], pictures: Map.new() }

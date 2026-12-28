@@ -42,6 +42,7 @@ fn Editor.reflow(mut e: Editor) {
     let pos: u64 = 0
     let cells: u64 = 0
     let space: u64 = 0
+    let content: bool = false
     while pos < text.len() {
         let b = text.byte(pos)
         let cluster = std.text.cluster_bounded(text, pos, text.len())
@@ -52,16 +53,22 @@ fn Editor.reflow(mut e: Editor) {
             column = 1
             start = cluster.end
             cells = 0
-        } else if cells + width > e.columns && pos > start {
+            space = start
+            content = false
+        } else if cells + width > e.columns && pos > start && !(content && (b == 32 || b == 9)) {
             let end = if space > start { space } else { pos }
             e.rows.push(Row { start, end, line, column })
             column += std.text.grapheme_count(text[start..end])
             start = end
             pos = end
             cells = 0
+            space = start
+            content = false
             continue
         } else {
-            if b == 32 || b == 9 { space = cluster.end }
+            if b == 32 || b == 9 {
+                if content { space = cluster.end }
+            } else { content = true }
             cells += width
         }
         pos = cluster.end
@@ -112,18 +119,23 @@ fn Editor.jump(mut e: Editor, offset: u64) {
     e.top = std.num.min(e.current(), e.last_top())
 }
 
-fn Editor.hit(mut e: Editor, index: u64, column: u64, extend: bool) {
+fn Editor.hit_at(mut e: Editor, index: u64, x_col: f32, extend: bool) {
     let row = e.rows[index]
+    let text = e.doc.text()
     let pos = row.start
-    let col: u64 = 0
+    let col: f32 = 0.0
     while pos < row.end {
-        let c = std.text.cluster_bounded(e.doc.text(), pos, row.end)
-        let width = if e.doc.text().byte(pos) == 9 { 4 } else { c.width }
-        if col + (width + 1) / 2 > column { break }
-        col += width
+        let c = std.text.cluster_bounded(text, pos, row.end)
+        let width = if text.byte(pos) == 9 { 4 } else { c.width }
+        if col + width.to_f32() * 0.5 > x_col { break }
+        col += width.to_f32()
         pos = c.end
     }
     e.place(pos, extend, pos == row.end)
+}
+
+fn Editor.hit(mut e: Editor, index: u64, column: u64, extend: bool) {
+    e.hit_at(index, column.to_f32(), extend)
 }
 
 fn Editor.apply(mut e: Editor, move edit: ui.doc.Edit) {
