@@ -8,6 +8,60 @@ fn activate_frame(mut f: Frame, id: ui.Id) {
     f.scene.input_with(mut f.a, .Activate(id), draw, on)
 }
 
+priv fn assert_modal_actions_inside(a: Reader, width: f32, height: f32, card_id: ui.Id, actions_id: ui.Id, labels: [str]) needs { ui.WindowHost } {
+    let win = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(256, width, height)
+    let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+    let card = scene.rect_of(card_id) ?? { assert false; return }
+    assert card.x >= 0.0 && card.y >= 0.0 && card.right() <= width && card.bottom() <= height
+    let .Some(sem) = scene.a11y.node(card_id) else { assert false; return }
+    assert sem.role == ui.engine.Role.Dialog
+    for label in labels {
+        let r = scene.rect_of(actions_id.child(label)) ?? { assert false; return }
+        assert r.w > 0.0 && r.h > 0.0
+        assert r.x > card.x && r.y > card.y && r.right() < card.right() && r.bottom() < card.bottom()
+    }
+}
+
+test "modal action rows stay inside their cards at default and narrow widths" {
+    provide { ui.WindowHost } {
+        let updates_card = ui.key("workspace").child("updates").child("center").child("card")
+        let updates_actions = updates_id().child("actions")
+        for (width, height) in [(960.0f32, 820.0f32), (320.0f32, 600.0f32)] {
+            let ready = Reader {
+                tabs: [Tab.document("After hours.md", "# Greendale after hours")]
+                app_version: AppVersion { version: "0.1.4", build: 42 }
+                prompt: .Updates
+                update: .Ready
+                version: "1.2.3"
+                pictures: Map.new()
+            }
+            assert_modal_actions_inside(ready, width, height, updates_card, updates_actions, ["Keep Working", "Restart & Update"])
+            let failed = Reader {
+                tabs: [Tab.document("After hours.md", "# Greendale after hours")]
+                app_version: AppVersion { version: "0.1.4", build: 42 }
+                prompt: .Updates
+                update: .Failed
+                version: "1.2.3"
+                pictures: Map.new()
+            }
+            assert_modal_actions_inside(failed, width, height, updates_card, updates_actions, ["Close", "Try Again"])
+            let windows = Reader {
+                tabs: [Tab.document("Troy.md", "Abed")]
+                prompt: .Windows
+                pictures: Map.new()
+            }
+            assert_modal_actions_inside(windows, width, height, confirm_id(), confirm_options_id(), ["Close Window", "Cancel", "Quit All"])
+            let close = Reader {
+                tabs: [Tab.document("Troy.md", "Abed")]
+                prompt: .Close
+                pictures: Map.new()
+            }
+            assert_modal_actions_inside(close, width, height, confirm_id(), confirm_options_id(), ["Discard", "Cancel", "Save"])
+        }
+    }
+}
+
 test "release constants and labels delegate to the shared updates package" {
     provide { std.sys.Host, updates.UpdatesSys } {
         assert RELEASES == updates.REPOSITORY

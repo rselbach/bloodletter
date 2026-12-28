@@ -255,9 +255,31 @@ test "About dialog renders Split Specimen overlay over live document and decodes
         assert scene.slab.v.decl.style_of(index.to_u64()).bg.is_none()
         assert imprint.h == card.h && details.h == card.h
         assert scene.rect_of(page_id()).is_some()
+        let .Some(sem) = scene.a11y.node(about_id()) else { assert false; return }
+        assert sem.role == ui.engine.Role.Dialog
+        let done = scene.rect_of(about_id().child("details").child("actions").child("Done")) ?? { assert false; return }
+        assert done.x > card.x && done.y > card.y && done.right() < card.right() && done.bottom() < card.bottom()
         scene.input_with(mut a, .Activate(about_id().child("details").child("links").child("GitHub")), draw, on)
         assert a.url == "https://github.com/rselbach/bloodletter"
         scene.input_with(mut a, .Activate(about_id().child("details").child("actions").child("Done")), draw, on)
         assert a.prompt is .None
+    }
+}
+
+test "About dialog action stays inside card at narrow width" {
+    provide { ui.WindowHost } {
+        let win = ui.Window.headless(.Dark)
+        let scene = ui.Scene.open<Msg>(256, 320.0, 600.0)
+        let a = Reader {
+            tabs: [Tab.document("After hours.md", "# Greendale after hours")]
+            app_version: AppVersion { version: "0.1.4", build: 42 }
+            prompt: .About
+            pictures: Map.new()
+        }
+        let _ = scene.step_with(a, mut win, ui.OutlineText {}, draw)
+        let card = scene.rect_of(about_id()) ?? { assert false; return }
+        assert card.x >= 0.0 && card.y >= 0.0 && card.right() <= 320.0 && card.bottom() <= 600.0
+        let done = scene.rect_of(about_id().child("details").child("actions").child("Done")) ?? { assert false; return }
+        assert done.x > card.x && done.y > card.y && done.right() < card.right() && done.bottom() < card.bottom()
     }
 }

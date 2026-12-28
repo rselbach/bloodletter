@@ -79,9 +79,18 @@ priv fn paper_link_row(mut v: ui.View<Msg>, key: str, label: str, url: str) {
     v.describe_click_label(label)
 }
 
+priv fn specimen_imprint_w(card_w: f32) -> f32 {
+    card_w * (if card_w < 420.0 { 0.40 } else { 0.41 })
+}
+
+priv fn specimen_details_inner_w(card_w: f32, narrow: bool) -> f32 {
+    let pad_x = if narrow { 16.0 } else { 23.0 }
+    std.num.max(1.0, card_w - specimen_imprint_w(card_w) - pad_x * 2.0)
+}
+
 priv fn specimen_imprint(a: Reader, card_w: f32, mut v: ui.View<Msg>) {
     let narrow = card_w < 420.0
-    let imprint_w = card_w * (if narrow { 0.40 } else { 0.43 })
+    let imprint_w = specimen_imprint_w(card_w)
     let icon_sz = if card_w < 350.0 { 58.0 } else if narrow { 74.0 } else { 94.0 }
     let title_sz = if card_w < 350.0 { 19.0 } else if narrow { 22.0 } else { 25.0 }
     let imprint_style = v.style(ui.Style {
@@ -117,10 +126,13 @@ priv fn specimen_details_box(mut v: ui.View<Msg>, narrow: bool) -> ui.Box {
 // Split Specimen About modal floating over the dimmed document: dark studio
 // imprint on the left, warm paper release details and links on the right.
 fn about_dialog(a: Reader, mut v: ui.View<Msg>) {
-    let card_w = std.num.clamp(v.width() - 24.0, 280.0, 462.0)
+    let card_w = std.num.clamp(v.width() - 24.0, 1.0, 462.0)
+    let narrow = card_w < 420.0
+    let inner_w = specimen_details_inner_w(card_w, narrow)
+    let done_w = std.num.min(74.0, inner_w)
     let scrim = modal_scrim(mut v)
     let card_style = modal_card_style(mut v)
-    let details = specimen_details_box(mut v, card_w < 420.0)
+    let details = specimen_details_box(mut v, narrow)
     let ver_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
     let build_style = v.style(ui.Style { font: font(ui.FACE_REGULAR, 13.0), color: .Some(rgb(0x746559)) })
     let desc_style = v.style(ui.Style { font: font(16, 15.0), color: .Some(rgb(0x312c29)) })
@@ -132,6 +144,7 @@ fn about_dialog(a: Reader, mut v: ui.View<Msg>) {
         v.decorative()
         v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
             v.row("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
+                v.describe_dialog()
                 specimen_imprint(a, card_w, mut v)
                 v.col("details", details) { mut v =>
                     v.row("version", ui.Box { gap: 6.0, align: .Center }) { mut v =>
@@ -146,9 +159,8 @@ fn about_dialog(a: Reader, mut v: ui.View<Msg>) {
                         paper_link_row(mut v, "rn", "Release Notes", RELEASES)
                     }
                     v.spacer("done-gap", .Fixed(1.0), .Fixed(14.0))
-                    v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
-                        v.spacer("gap", .Fill, .Fill)
-                        paper_button(mut v, "Done", 74.0, true, false, .Cancel)
+                    v.row("actions", ui.Box { w: .Fill, h: .Hug, align: .Center, justify: .End }) { mut v =>
+                        paper_button(mut v, "Done", done_w, true, false, .Cancel)
                     }
                 }
             }
@@ -192,10 +204,12 @@ priv fn update_detail(a: Reader) -> str {
 // Split Specimen Updates modal matching About: dark imprint on the left,
 // warm paper release status, progress bar, links, and actions on the right.
 fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
-    let card_w = std.num.clamp(v.width() - 24.0, 280.0, 496.0)
+    let card_w = std.num.clamp(v.width() - 24.0, 1.0, 512.0)
+    let narrow = card_w < 430.0
+    let inner_w = specimen_details_inner_w(card_w, narrow)
     let scrim = modal_scrim(mut v)
     let card_style = modal_card_style(mut v)
-    let details = specimen_details_box(mut v, card_w < 430.0)
+    let details = specimen_details_box(mut v, narrow)
     let heading_style = v.style(ui.Style { font: font(ui.FACE_SEMIBOLD, 16.0), color: .Some(rgb(0x251f1b)) })
     let sub_style = v.style(ui.Style { font: font(ui.FACE_REGULAR, 12.5), color: .Some(rgb(0x746559)) })
     let body_style = v.style(ui.Style { font: font(16, 14.5), color: .Some(rgb(0x312c29)) })
@@ -205,6 +219,18 @@ fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
     let has_notes_link = !notes_url.is_empty() && (a.update is .Manual | .InstallFailed | .Ready | .Downloading(_))
     let show_download_row = has_dmg && (a.update is .Manual | .InstallFailed)
     let close_label = if a.update is .Ready | .Downloading(_) { "Keep Working" } else { "Close" }
+    let close_w = std.num.min(if close_label == "Keep Working" { 104.0 } else { 70.0 }, inner_w)
+    let restart_w = std.num.min(128.0, inner_w)
+    let retry_w = std.num.min(88.0, inner_w)
+    let action_gap = 8.0
+    let action_row_w = if a.update == .Ready {
+        close_w + action_gap + restart_w
+    } else if a.update == .Failed {
+        close_w + action_gap + retry_w
+    } else {
+        close_w
+    }
+    let stack_actions = action_row_w > inner_w
 
     v.stack("updates", ui.Box { h: .Fill, style: scrim }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Cancel)
@@ -213,6 +239,7 @@ fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
         v.decorative()
         v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
             v.row("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
+                v.describe_dialog()
                 specimen_imprint(a, card_w, mut v)
                 v.col("details", details) { mut v =>
                     v.text_box("heading", update_heading(a), .Fill, .Hug, heading_style)
@@ -222,7 +249,7 @@ fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
                     v.text_box("message", update_detail(a), .Fill, .Hug, body_style)
                     if a.update is .Downloading(pct) {
                         v.spacer("bar-gap", .Fixed(1.0), .Fixed(12.0))
-                        let track_w = std.num.max(80.0, card_w * 0.57 - 46.0)
+                        let track_w = inner_w
                         let fill_w = track_w * std.num.clamp(pct.to_f32(), 0.0, 100.0) / 100.0
                         let track = v.style(ui.Style { bg: .Some(rgb(0xe6dfd2)), radius: 3.0, clip_children: true })
                         let fill = v.style(ui.Style { bg: .Some(rgb(0xcd5845)), radius: 3.0 })
@@ -243,18 +270,21 @@ fn updates_dialog(a: Reader, mut v: ui.View<Msg>) {
                         }
                     }
                     v.spacer("act-gap", .Fixed(1.0), .Fixed(16.0))
-                    v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.spacer("gap", .Fill, .Fill)
-                        let close_w = if close_label == "Keep Working" { 104.0 } else { 70.0 }
-                        let close_primary = !(a.update is .Ready | .Failed)
-                        paper_button(mut v, close_label, close_w, close_primary, false, .Cancel)
-                        if a.update == .Ready {
-                            paper_button(mut v, "Restart & Update", 128.0, true, false, .Window(.Restart))
-                        }
-                        if a.update == .Failed {
-                            paper_button(mut v, "Try Again", 88.0, true, false, .Window(.Check))
-                        }
+                    let actions_box = if stack_actions {
+                        ui.Box { w: .Fill, h: .Hug, gap: action_gap, align: .End }
+                    } else {
+                        ui.Box { w: .Fill, h: .Hug, gap: action_gap, align: .Center, justify: .End }
                     }
+                    let actions = if stack_actions { v.open_col("actions", actions_box) } else { v.open_row("actions", actions_box) }
+                    let close_primary = !(a.update is .Ready | .Failed)
+                    paper_button(mut v, close_label, close_w, close_primary, false, .Cancel)
+                    if a.update == .Ready {
+                        paper_button(mut v, "Restart & Update", restart_w, true, false, .Window(.Restart))
+                    }
+                    if a.update == .Failed {
+                        paper_button(mut v, "Try Again", retry_w, true, false, .Window(.Check))
+                    }
+                    v.end(move actions)
                 }
             }
         }
@@ -286,7 +316,8 @@ priv fn confirm_copy(a: Reader) -> (str, str, bool) {
 // Editorial warm-paper confirmation sheet floating over the dimmed live document.
 fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     let prompt = a.prompt
-    let card_w = std.num.clamp(v.width() - 24.0, 280.0, 412.0)
+    let card_w = std.num.clamp(v.width() - 24.0, 1.0, 412.0)
+    let footer_inner_w = std.num.max(1.0, card_w - 40.0)
     let scrim = modal_scrim(mut v)
     let card_style = modal_card_style(mut v, .Some(rgb(0xfcf9f1)))
     let (title, detail, urgent) = confirm_copy(a)
@@ -297,6 +328,23 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
     let rule_style = v.style(ui.Style { bg: .Some(rgb(0xded6c8)) })
     let footer_style = v.style(ui.Style { bg: .Some(rgb(0xf5f0e5)) })
     let has_primary = prompt is .Windows | .Conflict | .ReplaceFile | .Close
+    let discard_w = std.num.min(76.0, footer_inner_w)
+    let close_window_w = std.num.min(112.0, footer_inner_w)
+    let cancel_w = std.num.min(74.0, footer_inner_w)
+    let quit_w = std.num.min(80.0, footer_inner_w)
+    let replace_w = std.num.min(80.0, footer_inner_w)
+    let save_w = std.num.min(68.0, footer_inner_w)
+    let options_gap = 8.0
+    let options_row_w = if prompt is .Close {
+        discard_w + options_gap * 3.0 + cancel_w + save_w
+    } else if prompt is .Windows {
+        close_window_w + options_gap * 3.0 + cancel_w + quit_w
+    } else if prompt is .Conflict | .ReplaceFile {
+        cancel_w + options_gap + replace_w
+    } else {
+        cancel_w
+    }
+    let stack_options = options_row_w > footer_inner_w
 
     v.stack("confirm", ui.Box { h: .Fill, style: scrim }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Cancel)
@@ -306,6 +354,7 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
         v.decorative()
         v.col("center", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), align: .Center, justify: .Center }) { mut v =>
             v.col("card", ui.Box { w: .Fixed(card_w), h: .Hug, style: card_style }) { mut v =>
+                v.describe_dialog()
                 v.rect("bar", ui.Box { h: .Fixed(3.0), style: accent_bar })
                 v.col("body", ui.Box {
                     w: .Fill, h: .Hug, pad: ui.Insets { top: 20.0, right: 24.0, bottom: 18.0, left: 24.0 }
@@ -319,15 +368,20 @@ fn confirmation(a: Reader, mut v: ui.View<Msg>) {
                     w: .Fill, h: .Hug, pad: ui.Insets { top: 13.0, right: 20.0, bottom: 13.0, left: 20.0 }
                     style: footer_style
                 }) { mut v =>
-                    v.row("options", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        if prompt is .Close { paper_button(mut v, "Discard", 76.0, false, true, .Discard) }
-                        if prompt is .Windows { paper_button(mut v, "Close Window", 112.0, false, false, .CloseWindow) }
-                        v.spacer("gap", .Fill, .Fill)
-                        paper_button(mut v, "Cancel", 74.0, !has_primary, false, .Cancel)
-                        if prompt is .Windows { paper_button(mut v, "Quit All", 80.0, true, false, .Window(.Quit)) }
-                        if prompt is .Conflict | .ReplaceFile { paper_button(mut v, "Replace", 80.0, true, false, .Replace) }
-                        if prompt is .Close { paper_button(mut v, "Save", 68.0, true, false, .Save) }
+                    let options_box = if stack_options {
+                        ui.Box { w: .Fill, h: .Hug, gap: options_gap, align: .End }
+                    } else {
+                        ui.Box { w: .Fill, h: .Hug, gap: options_gap, align: .Center, justify: .End }
                     }
+                    let options = if stack_options { v.open_col("options", options_box) } else { v.open_row("options", options_box) }
+                    if prompt is .Close { paper_button(mut v, "Discard", discard_w, false, true, .Discard) }
+                    if prompt is .Windows { paper_button(mut v, "Close Window", close_window_w, false, false, .CloseWindow) }
+                    if !stack_options && (prompt is .Close | .Windows) { v.spacer("gap", .Fill, .Fill) }
+                    paper_button(mut v, "Cancel", cancel_w, !has_primary, false, .Cancel)
+                    if prompt is .Windows { paper_button(mut v, "Quit All", quit_w, true, false, .Window(.Quit)) }
+                    if prompt is .Conflict | .ReplaceFile { paper_button(mut v, "Replace", replace_w, true, false, .Replace) }
+                    if prompt is .Close { paper_button(mut v, "Save", save_w, true, false, .Save) }
+                    v.end(move options)
                 }
             }
         }
