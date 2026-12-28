@@ -4,6 +4,7 @@ pub const MAX_REDIRECTS: u64 = 5u64
 const HEADER_LIMIT: u64 = 32768u64
 const MAX_CONTINUE_HEADERS: u64 = 8u64
 const POLL_READ_BUDGET: u64 = 64u64
+const DEFAULT_HOP_TIMEOUT_NS: u64 = 130_000_000_000u64
 
 @derive(Copy, Eq, Show)
 pub enum TransferPoll {
@@ -188,6 +189,8 @@ pub struct Transfer {
     priv expected_sha256: Option<str>
     priv allow_redirects: bool
     priv hops: u64
+    priv continues: u64
+    priv deadline_ns: u64
     priv headers: std.bytes.Bytes
     priv body: std.bytes.Bytes
     priv scratch: std.bytes.Bytes
@@ -203,6 +206,8 @@ pub fn Transfer.new() -> Transfer {
         expected_sha256: .None
         allow_redirects: false
         hops: 0u64
+        continues: 0u64
+        deadline_ns: 0u64
         headers: std.bytes.Bytes.new()
         body: std.bytes.Bytes.new()
         scratch: std.bytes.Bytes.new()
@@ -232,7 +237,7 @@ priv fn curl_command(url: str, limit: u64) -> std.sys.Command {
         env: .None
         stdout: .Capture
         stderr: .Null
-        timeout_ns: 130_000_000_000u64
+        timeout_ns: DEFAULT_HOP_TIMEOUT_NS
     }
 }
 
@@ -256,6 +261,8 @@ priv fn Transfer.fail_now(mut t: Transfer) needs { std.sys.Process } {
     t.body.clear()
     t.scratch.clear()
     t.hasher.reset()
+    t.continues = 0u64
+    t.deadline_ns = 0u64
     t.phase = .Failed
 }
 
@@ -265,6 +272,9 @@ priv fn Transfer.spawn_hop(mut t: Transfer, cmd: std.sys.Command) -> bool needs 
     t.body.clear()
     t.scratch.clear()
     t.hasher.reset()
+    t.continues = 0u64
+    t.deadline_ns = 0u64
+    let budget = if cmd.timeout_ns > 0u64 { cmd.timeout_ns } else { DEFAULT_HOP_TIMEOUT_NS }
     let opts = std.sys.SpawnOptions {
         stdin: .Null
         stdout: .Capture
@@ -280,6 +290,7 @@ priv fn Transfer.spawn_hop(mut t: Transfer, cmd: std.sys.Command) -> bool needs 
     match move spawned {
         .Some(c) => {
             t.set_child(move c)
+            t.deadline_ns = std.perf.now_ns() + budget
             t.phase = .ReadingHeaders
             true
         }
@@ -357,7 +368,6 @@ priv fn Transfer.finish_with_exit(mut t: Transfer, exit: std.sys.Exit) needs { s
 }
 
 priv fn Transfer.process_headers(mut t: Transfer) -> bool needs { std.sys.Process } {
-    let continues = 0u64
     loop {
         match parse_http_headers(t.headers.view_of(), t.allow_redirects) {
             .Incomplete => return true
@@ -366,8 +376,8 @@ priv fn Transfer.process_headers(mut t: Transfer) -> bool needs { std.sys.Proces
                 return false
             }
             .Continue { consumed } => {
-                continues += 1u64
-                if continues > MAX_CONTINUE_HEADERS {
+                t.continues += 1u64
+                if t.continues > MAX_CONTINUE_HEADERS {
                     t.fail_now()
                     return false
                 }
@@ -406,6 +416,11 @@ pub fn Transfer.poll(mut t: Transfer) -> TransferPoll needs { std.sys.Process } 
         _ => ()
     }
 
+    if t.deadline_ns != 0u64 && std.perf.now_ns() >= t.deadline_ns {
+        t.fail_now()
+        return .Failed
+    }
+
     if t.phase == .WaitingExit {
         let .Some(c) = std.Option.take(mut t.child) else {
             t.fail_now()
@@ -438,6 +453,10 @@ pub fn Transfer.poll(mut t: Transfer) -> TransferPoll needs { std.sys.Process } 
     }
 
     for _ in 0..POLL_READ_BUDGET {
+        if t.deadline_ns != 0u64 && std.perf.now_ns() >= t.deadline_ns {
+            t.fail_now()
+            return .Failed
+        }
         let .Some(c) = std.Option.take(mut t.child) else {
             t.fail_now()
             return .Failed
@@ -527,6 +546,8 @@ pub fn Transfer.take_bytes(mut t: Transfer) -> Vec<u8> {
     t.scratch.clear()
     t.hasher.reset()
     t.expected_sha256 = .None
+    t.continues = 0u64
+    t.deadline_ns = 0u64
     t.phase = .Idle
     std.bytes.Bytes.into_vec(move taken)
 }
@@ -538,6 +559,8 @@ pub fn Transfer.cancel(mut t: Transfer) needs { std.sys.Process } {
     t.scratch.clear()
     t.hasher.reset()
     t.expected_sha256 = .None
+    t.continues = 0u64
+    t.deadline_ns = 0u64
     t.percent.store(0i32, .Relaxed)
     t.phase = .Idle
 }
@@ -550,6 +573,8 @@ pub fn Transfer.close(move t: Transfer) needs { std.sys.Process } {
         expected_sha256: _,
         allow_redirects: _,
         hops: _,
+        continues: _,
+        deadline_ns: _,
         headers: _,
         body: _,
         scratch: _,

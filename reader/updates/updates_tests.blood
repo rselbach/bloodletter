@@ -406,6 +406,58 @@ test "Transfer streams via IoChild, tracks atomic progress, checks sha256 and ab
     }
 }
 
+test "Transfer enforces per-hop timeout and caps 1xx continue headers across reads" {
+    provide { std.sys.Host } {
+        // 1. Stalled reader: no stdout data before the per-hop deadline.
+        let cmd_stall = std.sys.Command {
+            program: "/bin/sleep"
+            args: ["5"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 100_000_000u64
+        }
+        let t = Transfer.new()
+        assert t.start_command_for_test(cmd_stall, 1024u64, .None, false)
+        assert poll_transfer_to_end(mut t) == .Failed
+        assert t.take_bytes().is_empty()
+        Transfer.close(move t)
+
+        // 2. Child closes stdout after body but stays alive (WaitingExit).
+        let cmd_wait_exit = std.sys.Command {
+            program: "/bin/sh"
+            args: ["-c", "printf 'HTTP/1.1 200 OK\\r\\n\\r\\nTroy'; exec >/dev/null; /bin/sleep 5"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 100_000_000u64
+        }
+        let t2 = Transfer.new()
+        assert t2.start_command_for_test(cmd_wait_exit, 4u64, .None, false)
+        assert poll_transfer_to_end(mut t2) == .Failed
+        assert t2.take_bytes().is_empty()
+        Transfer.close(move t2)
+
+        // 3. More than MAX_CONTINUE_HEADERS 1xx blocks separated across reads must fail.
+        let cmd_continues = std.sys.Command {
+            program: "/bin/sh"
+            args: ["-c", "i=0; while [ $$i -lt 9 ]; do printf 'HTTP/1.1 100 Continue\\r\\n\\r\\n'; /bin/sleep 0.04; i=$$((i+1)); done; printf 'HTTP/1.1 200 OK\\r\\n\\r\\nTroy'"]
+            cwd: ""
+            env: .None
+            stdout: .Capture
+            stderr: .Null
+            timeout_ns: 10_000_000_000u64
+        }
+        let t3 = Transfer.new()
+        assert t3.start_command_for_test(cmd_continues, 4u64, .None, false)
+        assert poll_transfer_to_end(mut t3) == .Failed
+        assert t3.take_bytes().is_empty()
+        Transfer.close(move t3)
+    }
+}
+
 test "sign_feed_from_dirs hashes release artifacts, signs and self-verifies" {
     provide { std.sys.Host } {
         let tmp = try { std.r#test.TempDir.with_prefix("bl-sign-feed-")? } catch { _ => { assert false; return } }
