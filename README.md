@@ -73,7 +73,7 @@ and never replace themselves.
 
 ### Build from source
 
-Use Blood 0.0.24, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
+Use Blood 0.0.30, Clang 19 or newer, LLD, and a Vulkan driver. On Ubuntu,
 install the development packages for Blood's Wayland and X11 backends.
 
 ```sh
@@ -196,7 +196,7 @@ Run `make test` to run all Blood workspace, updater, and app tests.
 
 ### Build and run
 
-Use Blood 0.0.24 and Xcode 26 or later on Apple silicon. The build uses Xcode’s
+Use Blood 0.0.30 and Xcode 26 or later on Apple silicon. The build uses Xcode’s
 asset compiler for the light and dark app icons. The app runs on macOS 15 or
 later. From this directory, build the locally signed app and open the sample.
 
@@ -268,7 +268,7 @@ verifies the packaged copies.
 Stable tags also publish [update.json](https://rselbach.github.io/bloodletter/update.json)
 through GitHub Pages after checking the published downloads for both platforms.
 Keep the Apple credentials and `SPARKLE_EDDSA_PRIVATE_KEY` in the tag-restricted
-`release` environment. The Blood feed signing tool (`updates.main`) checks that
+`release` environment. The Blood feed signing tool (`updates.sign_feed.main`) checks that
 the Ed25519 key matches the single pinned public key in
 `reader/updates/feed.blood`. Preserve increasing workflow run numbers across
 releases.

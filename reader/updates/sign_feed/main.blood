@@ -1,0 +1,8 @@
+namespace updates.sign_feed
+
+// Run inside the release environment. Only the public verifier ships with the app.
+pub fn main() fails { updates.UpdateError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        updates.sign_feed_main()?
+    }
+}

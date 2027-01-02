@@ -4,8 +4,8 @@
 # text-input-v3 Wayland IME bindings into reader/pkg/ui/linux/third_party.
 set -eu
 
-commit=41b020de0f8213cccfbd1d538d937ca0eb4b9c1a
-digest=8e19020cbab9370e42d8beb592cdd8453f30293e68ab4d5a31d6443ec38274bd
+commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
+digest=39f95ef60700209a4df1aeeafbdec9ff245df5aa92a552646ff920bee9222ed2
 
 if [ -e reader/pkg ]; then
   echo "reader/pkg already exists. Remove the old dependency tree first." >&2

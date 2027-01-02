@@ -1,0 +1,7 @@
+Package {
+    name: "updates.sign_feed"
+    entry: "updates.sign_feed.main"
+    deps: [
+        Dep { name: "updates", allow_ffi: true }
+    ]
+}

@@ -138,10 +138,3 @@ pub fn sign_feed_main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.
     let data = sign_feed_from_dirs(version, build, minimum_os, macos_dir, linux_dir, seed_b64, FEED_KEY, published_at)?
     std.sys.Stdio.write_out(data.view_of())?
 }
-
-// Run inside the release environment. Only the public verifier ships with the app.
-pub fn main() fails { UpdateError, std.sys.IoError } {
-    provide { std.sys.Host } {
-        sign_feed_main()?
-    }
-}
